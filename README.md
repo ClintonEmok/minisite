@@ -7,6 +7,14 @@ anonymous 24-hour sites, and a here.now publish protocol subset.
 See [SETUP.md](SETUP.md) for the full local, OrbStack, Docker, skill-install,
 publishing, and troubleshooting guide.
 
+## Screenshots
+
+![minisite live site](docs/screenshots/demo-desktop.png)
+
+![minisite mobile layout](docs/screenshots/demo-mobile.png)
+
+![minisite about page](docs/screenshots/demo-about.png)
+
 ```text
 https://sites.local                         dashboard + API      (OrbStack)
 https://{slug}.sites.local                  canonical site
