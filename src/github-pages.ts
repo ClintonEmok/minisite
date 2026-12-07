@@ -58,7 +58,6 @@ interface GitHubRepository {
   default_branch?: string | null;
   html_url?: string;
   full_name?: string;
-  size?: number;
 }
 
 interface GitHubReference {
@@ -127,7 +126,7 @@ async function request<T>(
     const error = data as GitHubErrorBody;
     throw new GitHubPagesError(
       response.status,
-      error?.message || `GitHub API request failed (HTTP ${response.status})`,
+      `${method} ${endpoint}: ${error?.message || `HTTP ${response.status}`}`,
       error || {},
     );
   }
@@ -162,6 +161,32 @@ async function optionalRef(
       /empty/i.test(error.message)
     ) {
       return null;
+    }
+    throw error;
+  }
+}
+
+async function repoIsEmpty(
+  token: string,
+  apiUrl: string,
+  owner: string,
+  name: string,
+): Promise<boolean> {
+  try {
+    const commits = await request<Array<{ sha: string }>>(
+      token,
+      apiUrl,
+      "GET",
+      `/repos/${owner}/${name}/commits?per_page=1`,
+    );
+    return commits.length === 0;
+  } catch (error) {
+    if (
+      error instanceof GitHubPagesError &&
+      error.status === 409 &&
+      /empty/i.test(error.message)
+    ) {
+      return true;
     }
     throw error;
   }
@@ -386,7 +411,7 @@ export async function deployToGitHubPages(
     createdRepo = true;
   }
 
-  if (!repository.default_branch || repository.size === 0) {
+  if (await repoIsEmpty(token, apiUrl, owner, name)) {
     await request(
       token,
       apiUrl,
