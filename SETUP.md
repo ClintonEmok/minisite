@@ -152,9 +152,8 @@ use the local API.
 If `minisite` is not on PATH, run `npm link` in the repo (or use
 `node <repo>/src/cli.js`).
 
-For a team, commit `SKILL.md` and `scripts/` to the shared repo or copy them
-through your organization’s skill distribution mechanism. Do not put tokens in
-the skill.
+To share the skill, commit `SKILL.md` and `scripts/` to the shared repo or
+copy them into the skills directory. Do not put tokens in the skill.
 
 ## 6. Publish a site
 
@@ -327,14 +326,5 @@ unlock again. `minisite password <slug> --clear` removes the gate.
   endpoint to an untrusted network.
 - v1 is single-tenant: one token, no per-user quotas or audit. Password
   protection exists, but restricted email/domain access does not. Use one
-  instance per team if you need isolation.
+  instance per isolated group if you need isolation.
 - Static files only. No server-side execution.
-
-## 10. Team/ZPA note
-
-For an org, run it on an internal Linux VM or Kubernetes, put a TLS reverse
-proxy in front, use corporate DNS and a wildcard certificate, and publish it
-through ZPA or LAN firewall rules. The current single token is not an org auth
-system; put SSO or an identity-aware proxy in front and disable anonymous
-publishing. See the deployment discussion in the README and the platform-team
-questions in the project notes.
