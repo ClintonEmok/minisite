@@ -107,6 +107,8 @@ minisite publish <path> [--slug SLUG] [--label LABEL] [--new]
                         [--name TEXT] [--desc TEXT]
                         [--claim-token TOKEN] [--overwrite] [--json]
 minisite watch <path> [publish options]
+minisite deploy <path> --repo OWNER/REPO [--provider github-pages]
+                       [--branch BRANCH] [--create] [--json]
 minisite diff <slug> [path]
 minisite pull <slug> [dir] [--force]
 minisite prune <slug> [--keep N] [--dry-run]
@@ -134,6 +136,28 @@ URL; `--permanent` clears a TTL.
 `watch` republishes on file changes. `diff` compares local files with the live
 version, `pull` downloads a version into a directory, `prune` removes old
 historical versions, and `doctor` checks the daemon, token, disk, and GC.
+
+## Deploy to GitHub Pages
+
+`deploy` is an optional remote target; local `publish` remains the default.
+
+```bash
+export GITHUB_TOKEN=...   # repo scope; GH_TOKEN also works
+minisite deploy ./site --repo OWNER/REPO
+minisite deploy ./site --repo OWNER/REPO --create
+```
+
+It commits the collected files to `gh-pages` (with `.nojekyll`), enables
+Pages, waits for the build, and prints the site URL. The repository must exist
+unless `--create` is passed. Use `--api-url` for GitHub Enterprise and
+`--branch` to deploy from another branch. The deploy syncs the branch to
+exactly the collected site, so other files on that branch are removed.
+
+GitHub Pages is static-only: password gates, claim tokens, TTL, GC, and local
+previews stay in minisite. Project Pages are served under `/<repo>/`, so
+root-relative asset URLs (`/assets/app.css`) point at the user site root and
+break; use relative paths, a custom domain, or a user/organization root Pages
+site. GitHub Pages caps public sites at 1 GB.
 
 ## API subset
 

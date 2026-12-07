@@ -9,6 +9,7 @@ import {
   publishTarget,
 } from "./client.js";
 import type { Settings } from "./client.js";
+import { deployToGitHubPages } from "./github-pages.js";
 
 const TOOLS = [
   {
@@ -35,6 +36,33 @@ const TOOLS = [
         overwrite: { type: "boolean", description: "Skip baseVersionId conflict checking" },
       },
       required: ["path"],
+    },
+  },
+  {
+    name: "deploy_site",
+    description:
+      "Deploy a local file or directory to GitHub Pages. Requires GITHUB_TOKEN or GH_TOKEN with repo access. Commits to the branch, enables Pages, waits for the build, and returns the live URL.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Local file or directory to deploy" },
+        repo: { type: "string", description: "GitHub repository as OWNER/REPO" },
+        provider: {
+          type: "string",
+          enum: ["github-pages"],
+          description: "Deploy provider (default github-pages)",
+        },
+        branch: { type: "string", description: "Pages branch (default gh-pages)" },
+        create: {
+          type: "boolean",
+          description: "Create the GitHub repository if it does not exist",
+        },
+        apiUrl: {
+          type: "string",
+          description: "GitHub API base URL for GitHub Enterprise",
+        },
+      },
+      required: ["path", "repo"],
     },
   },
   {
@@ -172,6 +200,21 @@ async function callTool(
         displayName: args.name,
         displayDescription: args.desc,
         overwrite: Boolean(args.overwrite),
+      });
+    }
+    case "deploy_site": {
+      if (!args.path) throw new Error("path is required");
+      if (!args.repo) throw new Error("repo is required");
+      const provider = args.provider || "github-pages";
+      if (provider !== "github-pages") {
+        throw new Error(`Unsupported deploy provider: ${provider}`);
+      }
+      return deployToGitHubPages({
+        target: args.path,
+        repo: args.repo,
+        branch: args.branch,
+        apiUrl: args.apiUrl,
+        create: Boolean(args.create),
       });
     }
     case "list_sites":

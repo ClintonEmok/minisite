@@ -22,6 +22,7 @@ import {
   tokenFilePath,
 } from "./client.js";
 import { startServer } from "./server.js";
+import { deployToGitHubPages } from "./github-pages.js";
 import { formatBytes } from "./util.js";
 
 type CliValues = Record<string, string | boolean | undefined>;
@@ -45,6 +46,8 @@ Usage:
   minisite init [--orbstack] [--base-url URL] [--token TOKEN]
   minisite publish [path] [options]
   minisite watch [path] [options]
+  minisite deploy [path] --repo OWNER/REPO [--provider github-pages]
+                  [--branch BRANCH] [--create] [--json]
   minisite diff <slug> [path]
   minisite pull <slug> [dir] [--force]
   minisite prune <slug> [--keep N] [--dry-run]
@@ -79,6 +82,14 @@ Publish options:
   --claim-token TOKEN  Claim token for anonymous updates
   --overwrite          Skip baseVersionId conflict checking
   --json               Machine-readable output
+
+Deploy options:
+  --provider github-pages  Deploy provider (default)
+  --repo OWNER/REPO        GitHub repository
+  --branch BRANCH          Pages branch (default: gh-pages)
+  --create                 Create the repository if missing
+  --api-url URL            GitHub API base (GitHub Enterprise)
+  GITHUB_TOKEN / GH_TOKEN  Token with repo access
 
 Global options:
   --base-url URL       API base (default: http://127.0.0.1:8787)
@@ -180,6 +191,41 @@ async function commandPublish(
     console.log(result.siteUrl);
     console.error(formatPublishResult(result));
   }
+}
+
+async function commandDeploy(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const provider = str(values, "provider") || "github-pages";
+  if (provider !== "github-pages") {
+    throw new Error(`Unsupported deploy provider: ${provider}`);
+  }
+  const repo = str(values, "repo");
+  if (!repo) throw new Error("--repo OWNER/REPO is required");
+  const result = await deployToGitHubPages({
+    target: positionals[1] || ".",
+    repo,
+    branch: str(values, "branch"),
+    apiUrl: str(values, "api-url"),
+    create: Boolean(values.create),
+  });
+  if (values.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  console.log(result.siteUrl);
+  console.error(`repo: ${result.repo} (${result.branch})`);
+  console.error(`commit: ${result.commit}`);
+  console.error(`status: ${result.status}`);
+  console.error(`files: ${result.files} (${formatBytes(result.bytes)})`);
+  if (result.createdRepo) console.error("created repository");
+  if (result.status !== "built") {
+    console.error(
+      `warning: Pages build status is ${result.status}; the URL may not be live yet`,
+    );
+  }
+  if (result.linkWarning) console.error(`warning: ${result.linkWarning}`);
 }
 
 async function commandWatch(
@@ -599,6 +645,11 @@ async function main() {
       desc: { type: "string" },
       "claim-token": { type: "string" },
       version: { type: "string" },
+      provider: { type: "string" },
+      repo: { type: "string" },
+      branch: { type: "string" },
+      create: { type: "boolean" },
+      "api-url": { type: "string" },
       force: { type: "boolean" },
       new: { type: "boolean" },
       anonymous: { type: "boolean" },
@@ -636,6 +687,9 @@ async function main() {
       return;
     case "watch":
       await commandWatch(values, positionals);
+      return;
+    case "deploy":
+      await commandDeploy(values, positionals);
       return;
     case "diff":
       await commandDiff(values, positionals);

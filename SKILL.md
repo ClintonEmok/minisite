@@ -145,6 +145,21 @@ minisite doctor
 version. `pull` downloads the live version and writes a `.minisite` link, which
 is the reconciliation path after a conflict.
 
+## Deploy to GitHub Pages
+
+```bash
+export GITHUB_TOKEN=...   # repo scope; GH_TOKEN also works
+minisite deploy ./site --repo OWNER/REPO
+minisite deploy ./site --repo OWNER/REPO --create
+```
+
+`deploy` commits the site to `gh-pages` with `.nojekyll`, enables Pages, waits
+for the build, and returns the URL. It writes `.minisite/deploy.json`. This is
+static hosting only; password gates, TTL, claim tokens, and local previews are
+not part of GitHub Pages. Project Pages live under `/<repo>/`, so root-relative
+asset URLs break unless you use relative paths or a custom domain. The deploy
+syncs the branch to exactly the collected site, removing other files there.
+
 ## Access
 
 ```bash
@@ -161,13 +176,15 @@ a password before sharing a site that is not meant to be public.
 The stdio server exposes:
 
 ```text
-publish_site  list_sites  get_site  get_versions
+publish_site  deploy_site  list_sites  get_site  get_versions
 claim_site    set_metadata  rollback_site  delete_version  delete_site
 ```
 
 `publish_site` accepts `anonymous`, `permanent`, `slug`, `label`, `spa`,
 `coi`, `ttlSeconds`, metadata, and `claimToken`. `set_metadata` accepts
 `password`, `ttlSeconds`, `label`, display metadata, SPA mode, and COI.
+`deploy_site` accepts `path`, `repo`, `branch`, `create`, and `apiUrl`; it
+requires `GITHUB_TOKEN` or `GH_TOKEN` in the MCP server environment.
 
 ## Reads and limits
 
