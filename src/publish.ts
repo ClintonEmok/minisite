@@ -21,6 +21,7 @@ import { hashPassword, isPasswordProtected } from "./access.js";
 import type { Store } from "./db.js";
 import type {
   Config,
+  FinalizedManifestFile,
   GcResult,
   ManifestFile,
   Ownership,
@@ -500,12 +501,14 @@ function createPendingVersion(
 
   const uploads: UploadRow[] = [];
   for (const file of files) {
-    const blob = file.hash ? store.blob(file.hash) : undefined;
-    const reusable =
-      Boolean(file.hash) &&
-      Boolean(blob) &&
-      blob!.size === file.size &&
-      fs.existsSync(objectPath(config.dataDir, file.hash));
+    let reusable = false;
+    if (file.hash) {
+      const blob = store.blob(file.hash);
+      reusable =
+        Boolean(blob) &&
+        blob!.size === file.size &&
+        fs.existsSync(objectPath(config.dataDir, file.hash));
+    }
     const upload = store.insertUpload({
       id: randomId(12),
       version_id: version.id,
@@ -867,7 +870,7 @@ export async function finalizePublication(
       );
     }
 
-    const files: ManifestFile[] = uploads.map((upload) => ({
+    const files: FinalizedManifestFile[] = uploads.map((upload) => ({
       path: upload.path,
       hash: upload.actual_hash!,
       size: Number(upload.bytes),

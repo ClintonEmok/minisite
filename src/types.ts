@@ -209,9 +209,13 @@ export interface PublishStatus {
 
 export interface ManifestFile {
   path: string;
-  hash: string;
+  hash: string | null;
   size: number;
   contentType: string;
+}
+
+export interface FinalizedManifestFile extends ManifestFile {
+  hash: string;
 }
 
 export interface GcResult {

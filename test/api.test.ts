@@ -17,7 +17,7 @@ import {
 import { objectPath } from "../src/util.js";
 import { collectFiles } from "../src/client.js";
 
-function tmpSite(files) {
+function tmpSite(files: Record<string, string | Buffer>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "minisite-site-"));
   makeFiles(dir, files);
   return dir;
@@ -50,12 +50,12 @@ test("publish, serve, label, preview, versions and rollback", async (t) => {
 
   const first = await publishDir(app, dir, { label: "demo" });
   assert.equal(first.create.status, 200, first.create.text);
-  assert.equal(first.final.status, 200, first.final.text);
-  const slug = first.final.json.slug;
-  const version1 = first.final.json.currentVersionId;
+  assert.equal(first.final!.status, 200, first.final!.text);
+  const slug = first.final!.json.slug;
+  const version1 = first.final!.json.currentVersionId;
   assert.match(slug, /^[a-z]+-[a-z]+-[a-z0-9]{4}$/);
-  assert.equal(first.final.json.siteUrl, `http://${slug}.localhost:${app.port}/`);
-  assert.equal(first.final.json.primaryUrl, `http://demo.localhost:${app.port}/`);
+  assert.equal(first.final!.json.siteUrl, `http://${slug}.localhost:${app.port}/`);
+  assert.equal(first.final!.json.primaryUrl, `http://demo.localhost:${app.port}/`);
 
   const home = await request(app.port, { host: hostFor(slug, app.port) });
   assert.equal(home.status, 200);
@@ -124,7 +124,7 @@ test("publish, serve, label, preview, versions and rollback", async (t) => {
     token: TOKEN,
   });
   assert.equal(files.status, 200);
-  assert.ok(files.json.files.some((file) => file.path === "index.html"));
+  assert.ok(files.json.files.some((file: { path: string }) => file.path === "index.html"));
   const file = await request(app.port, {
     host: `localhost:${app.port}`,
     path: `/api/v1/publish/${slug}/files/index.html`,
@@ -134,14 +134,14 @@ test("publish, serve, label, preview, versions and rollback", async (t) => {
   assert.match(file.text, /one/);
 
   const unchanged = await publishDir(app, dir, { slug });
-  assert.equal(unchanged.final.status, 200, unchanged.final.text);
-  assert.equal(unchanged.final.json.unchanged, true);
-  assert.equal(unchanged.final.json.currentVersionId, version1);
+  assert.equal(unchanged.final!.status, 200, unchanged.final!.text);
+  assert.equal(unchanged.final!.json.unchanged, true);
+  assert.equal(unchanged.final!.json.currentVersionId, version1);
 
   makeFiles(dir, { "index.html": "<!doctype html><title>Two</title><h1>two</h1>" });
   const second = await publishDir(app, dir, { slug });
-  assert.equal(second.final.status, 200, second.final.text);
-  const version2 = second.final.json.currentVersionId;
+  assert.equal(second.final!.status, 200, second.final!.text);
+  const version2 = second.final!.json.currentVersionId;
   assert.notEqual(version2, version1);
   const live2 = await request(app.port, { host: hostFor(slug, app.port) });
   assert.match(live2.text, /two/);
@@ -178,11 +178,11 @@ test("version conflicts, pending replacement and replay", async (t) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const v1 = await publishDir(app, dir);
-  const slug = v1.final.json.slug;
-  const version1 = v1.final.json.currentVersionId;
+  const slug = v1.final!.json.slug;
+  const version1 = v1.final!.json.currentVersionId;
   makeFiles(dir, { "index.html": "<h1>v2</h1>" });
   const v2 = await publishDir(app, dir, { slug });
-  const version2 = v2.final.json.currentVersionId;
+  const version2 = v2.final!.json.currentVersionId;
 
   const conflict = await publishDir(app, dir, {
     slug,
@@ -213,7 +213,7 @@ test("version conflicts, pending replacement and replay", async (t) => {
   assert.equal(staged.status, 200, staged.text);
   makeFiles(dir, { "index.html": "<h1>v4</h1>" });
   const replaced = await publishDir(app, dir, { slug });
-  assert.equal(replaced.final.status, 200, replaced.final.text);
+  assert.equal(replaced.final!.status, 200, replaced.final!.text);
 
   const oldFinalize = await jsonRequest(app.port, {
     method: "POST",
@@ -227,7 +227,7 @@ test("version conflicts, pending replacement and replay", async (t) => {
   const replay = await jsonRequest(app.port, {
     method: "POST",
     path: `/api/v1/publish/${slug}/finalize`,
-    body: { versionId: replaced.final.json.currentVersionId },
+    body: { versionId: replaced.final!.json.currentVersionId },
     token: TOKEN,
   });
   assert.equal(replay.status, 200);
@@ -352,7 +352,7 @@ test("anonymous publishing and claim", async (t) => {
     token: null,
     claimToken,
   });
-  assert.equal(withToken.final.status, 200, withToken.final.text);
+  assert.equal(withToken.final!.status, 200, withToken.final!.text);
 
   const claim = await jsonRequest(app.port, {
     method: "POST",
@@ -386,9 +386,9 @@ test("default TTL applies to authenticated creates", async (t) => {
   const dir = tmpSite({ "index.html": "<h1>default ttl</h1>" });
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const pub = await publishDir(app, dir);
-  assert.equal(pub.final.status, 200, pub.final.text);
+  assert.equal(pub.final!.status, 200, pub.final!.text);
   const details = await jsonRequest(app.port, {
-    path: `/api/v1/publish/${pub.final.json.slug}`,
+    path: `/api/v1/publish/${pub.final!.json.slug}`,
     token: TOKEN,
   });
   assert.equal(details.status, 200);
@@ -403,8 +403,8 @@ test("TTL expiry and GC", async (t) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const pub = await publishDir(app, dir, { ttlSeconds: 1 });
-  assert.equal(pub.final.status, 200, pub.final.text);
-  const slug = pub.final.json.slug;
+  assert.equal(pub.final!.status, 200, pub.final!.text);
+  const slug = pub.final!.json.slug;
   const hash = pub.collected.files[0].hash;
   assert.ok(fs.existsSync(objectPath(app.dataDir, hash)));
   assert.equal((await request(app.port, { host: hostFor(slug, app.port) })).status, 200);
@@ -445,7 +445,7 @@ test("serving rules: SPA, single file, listing, wasm, compression, hidden manife
   });
 
   const spa = await publishDir(app, spaDir, { spaMode: true });
-  const spaSlug = spa.final.json.slug;
+  const spaSlug = spa.final!.json.slug;
   const route = await request(app.port, {
     host: hostFor(spaSlug, app.port),
     path: "/client/route",
@@ -454,7 +454,7 @@ test("serving rules: SPA, single file, listing, wasm, compression, hidden manife
   assert.match(route.text, /spa shell/);
 
   const list = await publishDir(app, listDir);
-  const listSlug = list.final.json.slug;
+  const listSlug = list.final!.json.slug;
   const listing = await request(app.port, {
     host: hostFor(listSlug, app.port),
     path: "/",
@@ -464,7 +464,7 @@ test("serving rules: SPA, single file, listing, wasm, compression, hidden manife
   assert.match(listing.text, /b\.txt/);
 
   const single = await publishDir(app, singleDir);
-  const singleSlug = single.final.json.slug;
+  const singleSlug = single.final!.json.slug;
   const viewer = await request(app.port, {
     host: hostFor(singleSlug, app.port),
     path: "/",
@@ -474,7 +474,7 @@ test("serving rules: SPA, single file, listing, wasm, compression, hidden manife
   assert.match(viewer.text, /<img/);
 
   const wasm = await publishDir(app, wasmDir, { coi: true });
-  const wasmSlug = wasm.final.json.slug;
+  const wasmSlug = wasm.final!.json.slug;
   const wasmFile = await request(app.port, {
     host: hostFor(wasmSlug, app.port),
     path: "/app.wasm",
@@ -552,11 +552,11 @@ test("limits: files, file size, quota and publish rate", async (t) => {
   const rateDir = tmpSite({ "a.txt": "ok" });
   t.after(() => fs.rmSync(rateDir, { recursive: true, force: true }));
   const first = await publishDir(app, rateDir);
-  assert.equal(first.final.status, 200, first.final.text);
+  assert.equal(first.final!.status, 200, first.final!.text);
   makeFiles(rateDir, { "a.txt": "ok2" });
-  const second = await publishDir(app, rateDir, { slug: first.final.json.slug });
-  assert.equal(second.final.status, 429);
-  assert.equal(second.final.json.code, "rate_limit_exceeded");
+  const second = await publishDir(app, rateDir, { slug: first.final!.json.slug });
+  assert.equal(second.final!.status, 429);
+  assert.equal(second.final!.json.code, "rate_limit_exceeded");
 });
 
 test("metadata, claim page, skill and delete", async (t) => {
@@ -566,7 +566,7 @@ test("metadata, claim page, skill and delete", async (t) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const anon = await publishDir(app, dir, { token: null });
-  assert.equal(anon.final.status, 200, anon.final.text);
+  assert.equal(anon.final!.status, 200, anon.final!.text);
   const slug = anon.create.json.slug;
   const claimToken = anon.create.json.claimToken;
 
@@ -695,6 +695,7 @@ test("client attribution and dashboard", async (t) => {
   const { uploadTarget } = await import("./helpers.js");
   for (const target of create.json.upload.uploads) {
     const file = collected.files.find((entry) => entry.path === target.path);
+    assert.ok(file, `missing collected file for ${target.path}`);
     const uploaded = await uploadTarget(app.port, target, file.abs);
     assert.equal(uploaded.status, 200, uploaded.text);
   }

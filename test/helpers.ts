@@ -6,7 +6,7 @@ import { createApp } from "../src/server.js";
 import type { App } from "../src/server.js";
 import { collectFiles } from "../src/client.js";
 import type { CollectedFiles, UploadTarget } from "../src/client.js";
-import type { ConfigOverrides, ManifestFile } from "../src/types.js";
+import type { ConfigOverrides } from "../src/types.js";
 
 export const TOKEN = "test-token-0123456789";
 

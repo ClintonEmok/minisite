@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ManifestFile } from "./types.js";
+import type { FinalizedManifestFile } from "./types.js";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -63,7 +63,7 @@ export async function hashFile(filePath: string): Promise<string> {
   return hash.digest("hex");
 }
 
-export function manifestDigest(files: ManifestFile[]): string {
+export function manifestDigest(files: FinalizedManifestFile[]): string {
   const canonical = files
     .map((f) => [f.path, f.hash, f.size, f.contentType])
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
