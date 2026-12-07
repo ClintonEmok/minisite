@@ -7,6 +7,7 @@ import {
   loadClientSettings,
   publishTarget,
 } from "./client.js";
+import type { Settings } from "./client.js";
 
 const TOOLS = [
   {
@@ -123,15 +124,20 @@ const TOOLS = [
   },
 ];
 
-function send(message) {
+function send(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
-function result(id, value) {
+function result(id: string | number | null | undefined, value: unknown): void {
   send({ jsonrpc: "2.0", id, result: value });
 }
 
-function rpcError(id, code, message, data = undefined) {
+function rpcError(
+  id: string | number | null | undefined,
+  code: number,
+  message: string,
+  data: unknown = undefined,
+): void {
   send({
     jsonrpc: "2.0",
     id,
@@ -139,7 +145,11 @@ function rpcError(id, code, message, data = undefined) {
   });
 }
 
-async function callTool(name, args, settings) {
+async function callTool(
+  name: string,
+  args: Record<string, any>,
+  settings: Settings,
+): Promise<unknown> {
   switch (name) {
     case "publish_site": {
       if (!args.path) throw new Error("path is required");
@@ -217,7 +227,8 @@ async function callTool(name, args, settings) {
         "spaMode",
         "crossOriginIsolation",
       ]) {
-        if (Object.prototype.hasOwnProperty.call(args, key)) body[key] = args[key];
+        if (Object.prototype.hasOwnProperty.call(args, key))
+          (body as Record<string, unknown>)[key] = args[key];
       }
       return apiRequest(
         settings,
@@ -252,7 +263,7 @@ export async function runMcp() {
   for await (const line of rl) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    let message;
+    let message: any;
     try {
       message = JSON.parse(trimmed);
     } catch {

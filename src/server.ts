@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import crypto from "node:crypto";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -8,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { loadConfig } from "./config.js";
 import { openStore } from "./db.js";
+import type { Store } from "./db.js";
+import type { Config, ConfigOverrides, GcResult, GcState } from "./types.js";
 import {
   HttpError,
   ensureDir,
@@ -46,7 +49,12 @@ import { handleUnlock } from "./access.js";
 
 const MAX_JSON = 5 * 1024 * 1024;
 
-function authOf(req, config) {
+interface AuthState {
+  supplied: boolean;
+  authed: boolean;
+}
+
+function authOf(req: IncomingMessage, config: Config): AuthState {
   const header = req.headers.authorization || "";
   const match = /^Bearer\s+(.+)$/i.exec(String(header).trim());
   if (!match) return { supplied: false, authed: false };
@@ -56,7 +64,7 @@ function authOf(req, config) {
   };
 }
 
-function requireAuth(req, config) {
+function requireAuth(req: IncomingMessage, config: Config): AuthState {
   const auth = authOf(req, config);
   if (!auth.authed) {
     throw new HttpError(401, "unauthorized", "A valid local bearer token is required");
@@ -64,13 +72,13 @@ function requireAuth(req, config) {
   return auth;
 }
 
-function assertAuthHeader(auth) {
+function assertAuthHeader(auth: AuthState): void {
   if (auth.supplied && !auth.authed) {
     throw new HttpError(401, "unauthorized", "The bearer token is invalid");
   }
 }
 
-async function readJson(req) {
+async function readJson(req: IncomingMessage): Promise<Record<string, any>> {
   const declared = Number(req.headers["content-length"] || 0);
   if (declared > MAX_JSON) {
     throw new HttpError(413, "payload_too_large", "JSON request body is too large", {
@@ -78,7 +86,7 @@ async function readJson(req) {
     });
   }
   let size = 0;
-  const chunks = [];
+  const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
     if (size > MAX_JSON) {
@@ -86,7 +94,7 @@ async function readJson(req) {
         limit: MAX_JSON,
       });
     }
-    chunks.push(chunk);
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   if (!chunks.length) return {};
   try {
@@ -100,7 +108,7 @@ async function readJson(req) {
   }
 }
 
-function sendError(res, error) {
+function sendError(res: ServerResponse, error: unknown): void {
   const err =
     error instanceof HttpError
       ? error
@@ -112,13 +120,13 @@ function sendError(res, error) {
     res.destroy();
     return;
   }
-  const headers = {};
+  const headers: Record<string, string> = {};
   if (err.retryAfter) headers["Retry-After"] = String(err.retryAfter);
   if (err.code === "finalize_in_flight") headers["Retry-After"] = "1";
   sendJson(res, err.status || 500, errorBody(err), headers);
 }
 
-function ensureToken(config) {
+function ensureToken(config: Config): string {
   if (config.token) return config.token;
   try {
     const existing = fs.readFileSync(config.tokenFile, "utf8").trim();
@@ -141,7 +149,11 @@ function ensureToken(config) {
   return token;
 }
 
-function buildVersionList(store, config, slug) {
+function buildVersionList(
+  store: Store,
+  config: Config,
+  slug: string,
+) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   return {
@@ -165,7 +177,7 @@ function buildVersionList(store, config, slug) {
   };
 }
 
-function dashboardHtml(config, store) {
+function dashboardHtml(config: Config, store: Store): string {
   const sites = store.sites();
   const rows = sites
     .map((site) => {
@@ -207,7 +219,11 @@ ${
 </body></html>`;
 }
 
-function claimPage(config, store, token) {
+function claimPage(
+  config: Config,
+  store: Store,
+  token: string,
+) {
   const claim = store.claimByHash(sha256(token));
   if (!claim) {
     return {
@@ -249,7 +265,7 @@ function claimPage(config, store, token) {
   };
 }
 
-function parseApiSegments(pathname) {
+function parseApiSegments(pathname: string): string[] {
   return pathname
     .split("/")
     .filter(Boolean)
@@ -262,7 +278,14 @@ function parseApiSegments(pathname) {
     });
 }
 
-async function handleApi(req, res, config, store, locks, url) {
+async function handleApi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  config: Config,
+  store: Store,
+  locks: Set<string>,
+  url: URL,
+): Promise<void> {
   const segments = parseApiSegments(url.pathname);
   const method = req.method;
   if (req.headers["x-herenow-account"]) {
@@ -459,7 +482,13 @@ async function handleApi(req, res, config, store, locks, url) {
   throw new HttpError(404, "not_found", "Not found");
 }
 
-async function handleUpload(req, res, config, store, url) {
+async function handleUpload(
+  req: IncomingMessage,
+  res: ServerResponse,
+  config: Config,
+  store: Store,
+  url: URL,
+): Promise<void> {
   if (req.method !== "PUT") {
     throw new HttpError(405, "method_not_allowed", "Uploads use PUT");
   }
@@ -479,8 +508,9 @@ async function handleUpload(req, res, config, store, url) {
   }
 
   if (upload.received_at) {
-    const blob = upload.actual_hash ? store.blob(upload.actual_hash) : null;
-    if (blob && fs.existsSync(objectPath(config.dataDir, upload.actual_hash))) {
+    const actualHash = upload.actual_hash;
+    const blob = actualHash ? store.blob(actualHash) : null;
+    if (blob && actualHash && fs.existsSync(objectPath(config.dataDir, actualHash))) {
       req.resume();
       sendJson(res, 200, {
         ok: true,
@@ -564,7 +594,14 @@ async function handleUpload(req, res, config, store, url) {
   sendJson(res, 200, { ok: true, path: upload.path, hash: actualHash, size });
 }
 
-async function handle(req, res, config, store, locks, gcState) {
+async function handle(
+  req: IncomingMessage,
+  res: ServerResponse,
+  config: Config,
+  store: Store,
+  locks: Set<string>,
+  gcState: GcState,
+): Promise<void> {
   try {
     const url = new URL(req.url || "/", "http://minisite.invalid");
     const host = parseHost(req.headers.host, config);
@@ -643,11 +680,11 @@ async function handle(req, res, config, store, locks, gcState) {
     }
 
     if (host.kind === "site" || host.kind === "preview") {
-      let site;
-      let version;
+      let site: ReturnType<Store["site"]>;
+      let version: ReturnType<Store["version"]> | null = null;
       if (host.kind === "preview") {
         site = store.site(host.slug);
-        version = store.version(String(host.versionId).toUpperCase());
+        version = store.version(String(host.versionId).toUpperCase()) ?? null;
         if (!site || !version || version.site !== site.slug || version.status === "pending") {
           sendText(req, res, 404, "Not found", { "Cache-Control": "no-store" });
           return;
@@ -661,7 +698,7 @@ async function handle(req, res, config, store, locks, gcState) {
           return;
         }
         version = site.current_version
-          ? store.version(site.current_version)
+          ? (store.version(site.current_version) ?? null)
           : null;
       }
       if (url.pathname === "/__unlock" && req.method === "POST") {
@@ -678,7 +715,12 @@ async function handle(req, res, config, store, locks, gcState) {
   }
 }
 
-function sendTextFile(req, res, filePath, contentType) {
+function sendTextFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  filePath: string,
+  contentType: string,
+): void {
   const body = fs.readFileSync(filePath);
   res.writeHead(200, {
     "Content-Type": contentType,
@@ -690,7 +732,17 @@ function sendTextFile(req, res, filePath, contentType) {
   else res.end(body);
 }
 
-export function createApp(overrides = {}) {
+export interface App {
+  config: Config;
+  store: Store;
+  locks: Set<string>;
+  server: http.Server;
+  gcState: GcState;
+  runGc: (reason?: string) => GcResult | null;
+  close: () => Promise<void>;
+}
+
+export function createApp(overrides: ConfigOverrides = {}): App {
   const config = loadConfig(overrides);
   ensureToken(config);
   const store = openStore(config.dataDir);
@@ -698,8 +750,8 @@ export function createApp(overrides = {}) {
   if (!store.meta("cookie_secret")) store.setMeta("cookie_secret", randomId(32));
   ensureDir(path.join(config.dataDir, "objects"));
   ensureDir(path.join(config.dataDir, "tmp"));
-  const locks = new Set();
-  const gcState = {
+  const locks = new Set<string>();
+  const gcState: GcState = {
     intervalMs: config.gcIntervalMs,
     runs: 0,
     lastRunAt: null,
@@ -707,9 +759,9 @@ export function createApp(overrides = {}) {
     lastResult: null,
     lastError: null,
   };
-  let timer = null;
+  let timer: NodeJS.Timeout | null = null;
 
-  const runGc = (reason = "scheduled") => {
+  const runGc = (reason = "scheduled"): GcResult | null => {
     try {
       const result = gcStore(store, config);
       const now = Date.now();
@@ -724,7 +776,7 @@ export function createApp(overrides = {}) {
     } catch (error) {
       gcState.runs += 1;
       gcState.lastRunAt = Date.now();
-      gcState.lastError = error.message;
+      gcState.lastError = error instanceof Error ? error.message : String(error);
       gcState.nextRunAt =
         config.gcIntervalMs > 0
           ? gcState.lastRunAt + config.gcIntervalMs
@@ -754,7 +806,7 @@ export function createApp(overrides = {}) {
     gcState,
     runGc,
     close: () =>
-      new Promise((resolve) => {
+      new Promise<void>((resolve) => {
         if (timer) clearInterval(timer);
         server.close(() => {
           store.close();
@@ -764,9 +816,9 @@ export function createApp(overrides = {}) {
   };
 }
 
-export async function startServer(overrides = {}) {
+export async function startServer(overrides: ConfigOverrides = {}): Promise<App> {
   const app = createApp(overrides);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     app.server.once("error", reject);
     app.server.listen(app.config.port, app.config.host, () => {
       app.server.off("error", reject);

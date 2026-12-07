@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   encodedPath,
   escapeHtml,
@@ -20,8 +21,41 @@ import {
   isPasswordProtected,
   passwordPage,
 } from "./access.js";
+import type { Store } from "./db.js";
+import type {
+  Config,
+  SiteRow,
+  VersionFileRow,
+  VersionRow,
+} from "./types.js";
 
-function parseRange(value, size) {
+interface ListingChild {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  contentType: string;
+}
+
+interface ServeBlobOptions {
+  status?: number;
+  contentType?: string;
+  cacheControl?: string;
+  versionId?: string | null;
+  headers?: Record<string, string | number>;
+  coi?: boolean;
+  method?: string;
+}
+
+interface SendFileOptions {
+  status?: number;
+  cache?: string;
+}
+
+function parseRange(
+  value: string | string[] | undefined,
+  size: number,
+): { start: number; end: number } | { invalid: true } {
   const match = /^bytes=(\d*)-(\d*)$/.exec(String(value).trim());
   if (!match) return { invalid: true };
   let start;
@@ -40,7 +74,10 @@ function parseRange(value, size) {
   return { start, end: Math.min(end, size - 1) };
 }
 
-function etagMatches(header, etag) {
+function etagMatches(
+  header: string | string[] | undefined,
+  etag: string,
+): boolean {
   if (!header) return false;
   return String(header)
     .split(",")
@@ -48,7 +85,13 @@ function etagMatches(header, etag) {
     .some((part) => part === "*" || part === etag || part === `W/${etag}`);
 }
 
-export function sendHtml(req, res, status, html, headers = {}) {
+export function sendHtml(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  html: string,
+  headers: Record<string, string | number> = {},
+): void {
   const body = Buffer.from(html);
   res.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
@@ -61,7 +104,12 @@ export function sendHtml(req, res, status, html, headers = {}) {
   else res.end(body);
 }
 
-export function sendJson(res, status, value, headers = {}) {
+export function sendJson(
+  res: ServerResponse,
+  status: number,
+  value: unknown,
+  headers: Record<string, string | number> = {},
+): void {
   const body = Buffer.from(JSON.stringify(value));
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -72,7 +120,13 @@ export function sendJson(res, status, value, headers = {}) {
   res.end(body);
 }
 
-export function sendText(req, res, status, text, headers = {}) {
+export function sendText(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  text: string,
+  headers: Record<string, string | number> = {},
+): void {
   const body = Buffer.from(text);
   res.writeHead(status, {
     "Content-Type": "text/plain; charset=utf-8",
@@ -84,7 +138,9 @@ export function sendText(req, res, status, text, headers = {}) {
   else res.end(body);
 }
 
-function crossOriginHeaders(version) {
+function crossOriginHeaders(
+  version: VersionRow | null | undefined,
+): Record<string, string> {
   if (!version?.cross_origin_isolation) return {};
   return {
     "Cross-Origin-Opener-Policy": "same-origin",
@@ -92,14 +148,23 @@ function crossOriginHeaders(version) {
   };
 }
 
-function siteCacheControl(version, filePath, isPrivate = false) {
+function siteCacheControl(
+  version: VersionRow & { hasWasm?: boolean },
+  filePath: string,
+  isPrivate = false,
+): string {
   const prefix = isPrivate ? "private, " : "";
   if (version && version.hasWasm) return `${prefix}no-cache`;
   if (isHtmlType(guessContentType(filePath))) return `${prefix}no-cache`;
   return isPrivate ? "private, max-age=3600" : "public, max-age=3600";
 }
 
-function pickVariant(store, version, filePath, acceptEncoding) {
+function pickVariant(
+  store: Store,
+  version: VersionRow,
+  filePath: string,
+  acceptEncoding: string | string[] | undefined,
+): { encoding: string; file: VersionFileRow } | null {
   if (!isPrecompressible(filePath)) return null;
   const accepts = String(acceptEncoding || "").toLowerCase();
   for (const encoding of ["br", "gzip"]) {
@@ -111,7 +176,13 @@ function pickVariant(store, version, filePath, acceptEncoding) {
   return null;
 }
 
-export function serveBlob(req, res, config, blob, options = {}) {
+export function serveBlob(
+  req: IncomingMessage,
+  res: ServerResponse,
+  config: Config,
+  blob: { hash: string },
+  options: ServeBlobOptions = {},
+): void {
   const {
     status = 200,
     contentType = "application/octet-stream",
@@ -156,7 +227,7 @@ export function serveBlob(req, res, config, blob, options = {}) {
   let range = null;
   if (req.headers.range) {
     range = parseRange(req.headers.range, size);
-    if (range.invalid) {
+    if ("invalid" in range) {
       res.writeHead(416, {
         ...baseHeaders,
         "Content-Range": `bytes */${size}`,
@@ -193,7 +264,7 @@ export function serveBlob(req, res, config, blob, options = {}) {
   fs.createReadStream(fullPath).pipe(res);
 }
 
-function pageShell(title, body, extraHead = "") {
+function pageShell(title: string, body: string, extraHead = ""): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -220,7 +291,11 @@ ${body}
 </html>`;
 }
 
-function viewerHtml(site, version, file) {
+function viewerHtml(
+  site: SiteRow,
+  version: VersionRow,
+  file: VersionFileRow,
+): string {
   const viewer = version.viewer_json ? JSON.parse(version.viewer_json) : {};
   const title = viewer.title || site.display_name || site.slug;
   const description = viewer.description || site.display_description || "";
@@ -249,7 +324,12 @@ ${media}
   );
 }
 
-function listingHtml(site, version, dir, children) {
+function listingHtml(
+  site: SiteRow,
+  version: VersionRow,
+  dir: string,
+  children: ListingChild[],
+): string {
   const viewer = version.viewer_json ? JSON.parse(version.viewer_json) : {};
   const title =
     (dir ? `${dir}/` : "") + (viewer.title || site.display_name || site.slug);
@@ -292,7 +372,7 @@ ${gallery}
   );
 }
 
-function placeholderHtml(site) {
+function placeholderHtml(site: SiteRow): string {
   return pageShell(
     site.slug,
     `<h1>${escapeHtml(site.slug)}</h1>
@@ -300,7 +380,7 @@ function placeholderHtml(site) {
   );
 }
 
-function notFoundHtml(site, version) {
+function notFoundHtml(site: SiteRow, version: VersionRow): string {
   return pageShell(
     "Not found",
     `<h1>Not found</h1>
@@ -308,7 +388,14 @@ function notFoundHtml(site, version) {
   );
 }
 
-export function serveSite(req, res, config, store, site, version) {
+export function serveSite(
+  req: IncomingMessage,
+  res: ServerResponse,
+  config: Config,
+  store: Store,
+  site: SiteRow,
+  version: VersionRow | null,
+): void {
   if (site.expires_at && site.expires_at < Date.now()) {
     sendText(req, res, 410, "Gone", { "Cache-Control": "no-store" });
     return;
@@ -316,7 +403,7 @@ export function serveSite(req, res, config, store, site, version) {
   const passwordProtected = isPasswordProtected(site);
   if (passwordProtected && !isAuthorized(req, store, site)) {
     if (req.method === "GET" || req.method === "HEAD") {
-      const url = new URL(req.url, "http://minisite.invalid");
+      const url = new URL(req.url || "/", "http://minisite.invalid");
       sendHtml(
         req,
         res,
@@ -341,7 +428,7 @@ export function serveSite(req, res, config, store, site, version) {
   const hasWasm = store.hasWasm(version.id);
   const versionMeta = { ...version, hasWasm };
   const coi = Boolean(version.cross_origin_isolation);
-  const url = new URL(req.url, "http://minisite.invalid");
+  const url = new URL(req.url || "/", "http://minisite.invalid");
   let filePath;
   try {
     filePath = normalizePathname(url.pathname).replace(/^\/+/, "");
@@ -374,7 +461,10 @@ export function serveSite(req, res, config, store, site, version) {
     ...extra,
   });
 
-  const sendFile = (file, { status = 200, cache } = {}) => {
+  const sendFile = (
+    file: VersionFileRow,
+    { status = 200, cache }: SendFileOptions = {},
+  ): void => {
     const variant = pickVariant(
       store,
       version,
@@ -385,7 +475,7 @@ export function serveSite(req, res, config, store, site, version) {
     const type = variant
       ? guessContentType(file.path)
       : file.content_type;
-    const headers = {};
+    const headers: Record<string, string> = {};
     if (variant) {
       headers["Content-Encoding"] = variant.encoding;
       headers.Vary = "Accept-Encoding";
@@ -448,8 +538,11 @@ export function serveSite(req, res, config, store, site, version) {
     }
     const subIndex = store.firstSubdirectoryIndex(version.id);
     if (subIndex) {
-      sendFile(store.file(version.id, subIndex));
-      return;
+      const subFile = store.file(version.id, subIndex);
+      if (subFile) {
+        sendFile(subFile);
+        return;
+      }
     }
     const children = listChildren(store, version.id, "");
     if (!children.length) {
@@ -524,9 +617,13 @@ export function serveSite(req, res, config, store, site, version) {
   sendNotFound();
 }
 
-function listChildren(store, versionId, dir) {
+function listChildren(
+  store: Store,
+  versionId: string,
+  dir: string,
+): ListingChild[] {
   const prefix = dir ? `${dir}/` : "";
-  const children = new Map();
+  const children = new Map<string, ListingChild>();
   for (const file of store.filesFor(versionId)) {
     if (file.path === ".herenow" || file.path.startsWith(".herenow/")) continue;
     if (!file.path.startsWith(prefix)) continue;

@@ -34,7 +34,7 @@ export const RESERVED_SLUGS = new Set([
   "dashboard", "claim", "uploads", "_",
 ]);
 
-function suffix(length = 4) {
+function suffix(length = 4): string {
   let out = "";
   for (let i = 0; i < length; i++) {
     out += CROCKFORD[crypto.randomInt(CROCKFORD.length)];
@@ -42,15 +42,15 @@ function suffix(length = 4) {
   return out;
 }
 
-export function isGeneratedSlugShape(value) {
+export function isGeneratedSlugShape(value: string): boolean {
   return /^[a-z]+-[a-z]+-[0-9a-z]{4}$/.test(value);
 }
 
-export function isReservedSlug(value) {
+export function isReservedSlug(value: string): boolean {
   return RESERVED_SLUGS.has(value) || value.startsWith("_");
 }
 
-export function normalizeLabel(value) {
+export function normalizeLabel(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const label = value.trim().toLowerCase();
   if (!label || label.length > 63) return null;
@@ -60,7 +60,7 @@ export function normalizeLabel(value) {
   return label;
 }
 
-export function generateSlug(isTaken) {
+export function generateSlug(isTaken: (slug: string) => boolean): string {
   for (let attempt = 0; attempt < 80; attempt++) {
     const candidate = `${ADJECTIVES[crypto.randomInt(ADJECTIVES.length)]}-${
       NOUNS[crypto.randomInt(NOUNS.length)]
@@ -70,6 +70,6 @@ export function generateSlug(isTaken) {
   throw new Error("Unable to allocate a unique slug");
 }
 
-export function generatedSlugExample() {
+export function generatedSlugExample(): string {
   return `${ADJECTIVES[0]}-${NOUNS[0]}-${suffix(4)}`;
 }

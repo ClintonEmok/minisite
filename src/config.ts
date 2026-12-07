@@ -1,17 +1,18 @@
 import os from "node:os";
 import path from "node:path";
+import type { Config, ConfigOverrides } from "./types.js";
 
-const bool = (value, fallback) => {
+const bool = (value: unknown, fallback: boolean): boolean => {
   if (value === undefined || value === null || value === "") return fallback;
   return !["0", "false", "no", "off"].includes(String(value).toLowerCase());
 };
 
-const int = (value, fallback) => {
+const int = (value: unknown, fallback: number): number => {
   const n = Number.parseInt(String(value ?? ""), 10);
   return Number.isFinite(n) ? n : fallback;
 };
 
-export function loadConfig(overrides = {}) {
+export function loadConfig(overrides: ConfigOverrides = {}): Config {
   const dataDir =
     overrides.dataDir ||
     process.env.DATA_DIR ||
@@ -125,10 +126,10 @@ export function loadConfig(overrides = {}) {
   };
 }
 
-export function publicPortSuffix(config) {
+export function publicPortSuffix(config: Config): string {
   return config.publicPort ? `:${config.publicPort}` : "";
 }
 
-export function controlOrigin(config) {
+export function controlOrigin(config: Config): string {
   return `${config.publicScheme}://${config.publicBaseDomain}${publicPortSuffix(config)}`;
 }

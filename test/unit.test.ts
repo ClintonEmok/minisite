@@ -21,13 +21,14 @@ import {
   ulid,
 } from "../src/util.js";
 import { guessContentType } from "../src/mime.js";
+import { loadConfig } from "../src/config.js";
 
-const config = {
+const config = loadConfig({
   publicScheme: "https",
   publicBaseDomain: "sites.local",
   publicPort: null,
   extraControlHosts: [],
-};
+});
 
 test("slug shape, labels and reserved names", () => {
   assert.equal(isGeneratedSlugShape("bright-canvas-a7k2"), true);
