@@ -89,11 +89,6 @@ interface GitHubPagesBuild {
   error?: { message?: string };
 }
 
-interface GitHubRequestOptions {
-  method?: string;
-  body?: unknown;
-}
-
 interface TreeEntry {
   path: string;
   mode: "100644";
