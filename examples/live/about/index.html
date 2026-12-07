@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>About · minisite</title>
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/assets/logo.svg" alt="" width="28" height="28">
+      <span>minisite</span>
+    </a>
+    <nav>
+      <a href="/">Home</a>
+      <a href="https://sites.local">Dashboard</a>
+    </nav>
+  </header>
+
+  <main>
+    <p class="eyebrow"><span class="dot"></span> the local layer</p>
+    <h1>Static files,<br><span>real versions.</span></h1>
+    <p class="lede">
+      minisite is a small local service that turns a folder into a URL, keeps
+      every publish as an immutable snapshot, and gives agents a protocol they
+      already understand.
+    </p>
+
+    <div class="grid">
+      <article class="card">
+        <span class="card-kicker">protocol</span>
+        <h2>Three calls</h2>
+        <p>Create a manifest, upload changed files, finalize. Byte-identical content returns <code>unchanged</code>.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">storage</span>
+        <h2>Content-addressed</h2>
+        <p>SQLite holds the registry; file blobs are deduplicated by SHA-256. Versions are manifests.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">safe iteration</span>
+        <h2>Preview and rollback</h2>
+        <p>Every version has a host preview. Restoring a version is a pointer flip, not a re-upload.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">agent native</span>
+        <h2>CLI, MCP, skill</h2>
+        <p>Publish from the shell, from an MCP-aware agent, or through the here.now publish skill.</p>
+      </article>
+    </div>
+
+    <section class="terminal" aria-label="API example">
+      <div class="terminal-bar">
+        <span class="traffic"></span><span class="traffic"></span><span class="traffic"></span>
+        <span class="terminal-title">the here.now-shaped API</span>
+      </div>
+      <pre><code><span class="prompt">POST</span> /api/v1/publish        <span class="muted"># manifest + upload targets</span>
+<span class="prompt">PUT</span>  /_uploads/…            <span class="muted"># signed local bytes</span>
+<span class="prompt">POST</span> /api/v1/publish/:slug/finalize
+<span class="out">→ { siteUrl, currentVersionId, publishStatus }</span></code></pre>
+    </section>
+
+    <section class="split">
+      <div>
+        <p class="eyebrow">boundaries</p>
+        <h2>Static only. On purpose.</h2>
+      </div>
+      <div class="steps">
+        <div class="step"><span>✓</span><p>HTML, CSS, JS, images, PDFs, wasm, and other static files.</p></div>
+        <div class="step"><span>✓</span><p>Generated slugs, readable labels, immutable versions, expiry.</p></div>
+        <div class="step"><span>✕</span><p>No server-side compute, accounts, custom domains, or per-site containers in v1.</p></div>
+      </div>
+    </section>
+
+    <div class="actions" style="margin-top: 42px">
+      <a class="button primary" href="/">Back to the live page</a>
+      <a class="button" href="https://sites.local">Dashboard</a>
+    </div>
+  </main>
+
+  <footer>
+    <p>minisite v1</p>
+    <p class="muted">A local here.now-compatible publisher.</p>
+  </footer>
+</body>
+</html>

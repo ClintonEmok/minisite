@@ -1,0 +1,9 @@
+.git
+.gitignore
+.herenow
+.minisite
+data
+test
+examples
+*.log
+.DS_Store

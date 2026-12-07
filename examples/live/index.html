@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>minisite — live locally</title>
+  <meta name="description" content="A local, here.now-compatible static site served by minisite on this Mac.">
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <meta property="og:title" content="minisite — live locally">
+  <meta property="og:description" content="A local, here.now-compatible static site served by minisite on this Mac.">
+</head>
+<body>
+  <div class="glow glow-a"></div>
+  <div class="glow glow-b"></div>
+
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/assets/logo.svg" alt="" width="28" height="28">
+      <span>minisite</span>
+    </a>
+    <nav>
+      <a href="/about/">About</a>
+      <a href="https://sites.local">Dashboard</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow"><span class="dot"></span> live on this Mac</p>
+      <h1>Your site is<br><span>up and running.</span></h1>
+      <p class="lede">
+        This page is served by <strong>minisite</strong> from a single Docker
+        container, with an immutable version and its own
+        <code>*.sites.local</code> origin.
+      </p>
+      <div class="actions">
+        <a class="button primary" href="/about/">How it works</a>
+        <a class="button" href="https://sites.local">Open dashboard</a>
+      </div>
+      <div class="url-pill">
+        <span class="url-label">you are here</span>
+        <code id="here">demo.sites.local</code>
+      </div>
+    </section>
+
+    <section class="grid" aria-label="Features">
+      <article class="card">
+        <span class="card-kicker">01</span>
+        <h2>Generated slug</h2>
+        <p>A readable <code>word-word-xxxx</code> name is assigned at publish time and never changes.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">02</span>
+        <h2>Immutable versions</h2>
+        <p>Every publish is a snapshot. Republish, preview an old version, or roll back instantly.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">03</span>
+        <h2>here.now protocol</h2>
+        <p>Create, upload, finalize. The same three calls the upstream agent skill already speaks.</p>
+      </article>
+      <article class="card">
+        <span class="card-kicker">04</span>
+        <h2>Local by design</h2>
+        <p>SQLite, content-addressed blobs, and a local token in one container. No cloud account.</p>
+      </article>
+    </section>
+
+    <section class="terminal" aria-label="Publish a site">
+      <div class="terminal-bar">
+        <span class="traffic"></span><span class="traffic"></span><span class="traffic"></span>
+        <span class="terminal-title">publish from the CLI</span>
+      </div>
+      <pre><code><span class="prompt">$</span> node src/cli.js publish ./examples/live --label demo
+<span class="out">https://<span class="accent">demo</span>.sites.local/</span>
+<span class="muted">uploaded: 4, skipped: 0 · version: 01J…</span></code></pre>
+    </section>
+
+    <section class="split">
+      <div>
+        <p class="eyebrow">what happens next</p>
+        <h2>Edit, republish, roll back.</h2>
+      </div>
+      <div class="steps">
+        <div class="step"><span>1</span><p>Change any file in the published directory.</p></div>
+        <div class="step"><span>2</span><p>Run <code>publish</code> again. Only changed files upload.</p></div>
+        <div class="step"><span>3</span><p>The same URL serves a new immutable version.</p></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>minisite v1 · served from a local container</p>
+    <p class="muted">Static only. No arbitrary compute. Built for agents.</p>
+  </footer>
+
+  <script>
+    // Show the host the page is actually served from.
+    document.getElementById("here").textContent = location.host;
+  </script>
+</body>
+</html>

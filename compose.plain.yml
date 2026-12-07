@@ -1,0 +1,36 @@
+services:
+  minisite:
+    build: .
+    image: minisite:local
+    container_name: minisite-plain
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8787"
+      DATA_DIR: /data
+      PUBLIC_SCHEME: http
+      PUBLIC_BASE_DOMAIN: localhost
+      PUBLIC_PORT: "8787"
+      EXTRA_CONTROL_HOSTS: minisite
+    volumes:
+      - minisite-data:/data
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  minisite-data:

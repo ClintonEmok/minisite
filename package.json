@@ -1,0 +1,20 @@
+{
+  "name": "minisite",
+  "version": "1.0.0",
+  "description": "A local, here.now-compatible static site publisher for agents",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "minisite": "src/cli.js",
+    "minisite-mcp": "src/mcp.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js",
+    "e2e": "bash test/e2e.sh",
+    "docker:build": "docker build -t minisite:local ."
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
