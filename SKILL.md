@@ -6,7 +6,7 @@ description: >
   when a local URL like https://{slug}.sites.local is needed, or when updating
   or rolling back an agent-built static site. Supports here.now's
   create/upload/finalize protocol, generated slugs, immutable versions,
-  labels, anonymous 24-hour sites, and claim tokens.
+  labels, password protection, anonymous 24-hour sites, and claim tokens.
 ---
 
 # minisite
@@ -21,7 +21,7 @@ https://{label}.sites.local                 readable alias
 https://{versionId}--{slug}.sites.local     immutable version preview
 ```
 
-The generic profile uses `http://localhost:8787` and
+The generic profile uses `http://127.0.0.1:8787` and
 `http://{slug}.localhost:8787`.
 
 If the `minisite` binary is not installed, run the repo CLI as
@@ -43,10 +43,10 @@ The CLI reads `MINISITE_URL` and `MINISITE_TOKEN`, or settings from
 `~/.config/minisite/`. Initialize once:
 
 ```bash
-minisite init --base-url http://localhost:8787 --token "$MINISITE_TOKEN"
+minisite init --base-url http://127.0.0.1:8787 --token "$MINISITE_TOKEN"
 ```
 
-The CLI talks to the API on localhost (the OrbStack compose profile publishes
+The CLI talks to the API on loopback (the OrbStack compose profile publishes
 that port). Site URLs are still `https://{slug}.sites.local`.
 
 OrbStack profile:
@@ -56,7 +56,7 @@ docker compose -f compose.orbstack.yml up -d --build
 docker compose -f compose.orbstack.yml exec -T minisite \
   node -e "process.stdout.write(require('fs').readFileSync('/data/token','utf8'))"
 export MINISITE_TOKEN=<printed token>
-export MINISITE_URL=http://localhost:8787
+export MINISITE_URL=http://127.0.0.1:8787
 ```
 
 Open the returned `https://{slug}.sites.local` URL in a browser. For Node/curl
@@ -67,7 +67,7 @@ Plain Docker profile:
 
 ```bash
 docker compose -f compose.plain.yml up -d --build
-export MINISITE_URL=http://localhost:8787
+export MINISITE_URL=http://127.0.0.1:8787
 ```
 
 ## Publish
@@ -86,6 +86,8 @@ Useful flags:
 --slug SLUG          update a specific site
 --label LABEL        readable alias
 --new                create a new site instead of updating the linked one
+--anonymous          publish without the saved token (24h + claim URL)
+--permanent          clear a TTL and keep the site permanent
 --spa                SPA fallback to index.html
 --coi                COOP/COEP for threaded WebAssembly
 --ttl SECONDS        expiry for authenticated sites
@@ -122,12 +124,50 @@ after one hour; `POST /api/v1/publish/:slug/uploads/refresh` refreshes them.
 minisite versions <slug>
 minisite open <slug> --version <versionId>
 minisite rollback <slug> <versionId>
+minisite prune <slug> --keep 5
 minisite rm <slug>
 ```
 
 Every publish is immutable. Byte-identical content returns `unchanged: true`
 and keeps the live version. `baseVersionId` detects concurrent edits with
 `409 version_conflict`; do not silently overwrite another agent's work.
+
+## Watch, diff and pull
+
+```bash
+minisite watch ./site --new
+minisite diff <slug> ./site
+minisite pull <slug> ./restored --force
+minisite doctor
+```
+
+`watch` republishes on change. `diff` compares local files with the live
+version. `pull` downloads the live version and writes a `.minisite` link, which
+is the reconciliation path after a conflict.
+
+## Access
+
+```bash
+minisite password <slug> secret
+minisite password <slug> --clear
+```
+
+The server-side gate covers the canonical URL, label aliases, and preview
+hosts. It uses an HttpOnly signed cookie. Do not treat a slug as a secret; set
+a password before sharing a site that is not meant to be public.
+
+## MCP
+
+The stdio server exposes:
+
+```text
+publish_site  list_sites  get_site  get_versions
+claim_site    set_metadata  rollback_site  delete_version  delete_site
+```
+
+`publish_site` accepts `anonymous`, `permanent`, `slug`, `label`, `spa`,
+`coi`, `ttlSeconds`, metadata, and `claimToken`. `set_metadata` accepts
+`password`, `ttlSeconds`, `label`, display metadata, SPA mode, and COI.
 
 ## Reads and limits
 
@@ -140,7 +180,8 @@ curl -H "Authorization: Bearer $MINISITE_TOKEN" \
 
 Limits: 2,500 files/version, 10 GB/version, 250 MB per file anonymous, 5 GB
 authenticated, 60 versions/site/hour. A local bearer token is required for
-owner operations.
+owner operations. `DEFAULT_TTL_SECONDS` can make new authenticated sites
+expire by default; `--permanent` clears a TTL.
 
 Expired sites return 410 immediately; automatic cleanup removes them after a
 one-hour grace period, along with old pending versions, unreferenced blobs,

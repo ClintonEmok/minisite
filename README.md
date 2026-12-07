@@ -2,7 +2,8 @@
 
 A local, here.now-compatible static-site publisher for agents. One daemon
 container, generated `word-word-xxxx` slugs, immutable versions, labels,
-anonymous 24-hour sites, and a here.now publish protocol subset.
+password gates, anonymous 24-hour sites, and a here.now publish protocol
+subset.
 
 See [SETUP.md](SETUP.md) for the full local, OrbStack, Docker, skill-install,
 publishing, and troubleshooting guide.
@@ -22,7 +23,7 @@ https://{label}.sites.local                 readable alias
 https://{versionId}--{slug}.sites.local     version preview
 ```
 
-Plain Docker uses `http://localhost:8787`, `http://{slug}.localhost:8787`.
+Plain Docker uses `http://127.0.0.1:8787`, `http://{slug}.localhost:8787`.
 
 ## Quick start (local Node)
 
@@ -30,9 +31,9 @@ Plain Docker uses `http://localhost:8787`, `http://{slug}.localhost:8787`.
 DATA_DIR=./data node src/server.js
 # in another shell
 TOKEN=$(cat data/token)
-node src/cli.js init --base-url http://localhost:8787 --token "$TOKEN"
+node src/cli.js init --base-url http://127.0.0.1:8787 --token "$TOKEN"
 node src/cli.js publish ./examples/hello --label hello
-open http://localhost:8787
+open http://127.0.0.1:8787
 ```
 
 The default data directory is `~/.minisite` (token at `~/.minisite/token`);
@@ -59,7 +60,7 @@ docker compose -f compose.orbstack.yml exec -T minisite \
 Then:
 
 ```bash
-export MINISITE_URL=http://localhost:8787
+export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
 node src/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
 node src/cli.js publish ./examples/hello --label hello
@@ -83,10 +84,10 @@ export NODE_EXTRA_CA_CERTS=/tmp/orbstack-ca.pem
 docker compose -f compose.plain.yml up -d --build
 docker compose -f compose.plain.yml exec -T minisite \
   node -e "process.stdout.write(require('fs').readFileSync('/data/token','utf8'))"
-export MINISITE_URL=http://localhost:8787
+export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
 node src/cli.js publish ./examples/hello
-open http://localhost:8787
+open http://127.0.0.1:8787
 ```
 
 If you switch between the OrbStack and plain-Docker volumes, use `--new`
@@ -98,10 +99,16 @@ base URL but have separate site registries.
 ```bash
 minisite init [--orbstack] [--base-url URL] [--token TOKEN]
 minisite publish <path> [--slug SLUG] [--label LABEL] [--new]
+                        [--anonymous] [--permanent]
                         [--spa] [--coi] [--ttl SECONDS]
                         [--title TEXT] [--description TEXT]
                         [--name TEXT] [--desc TEXT]
                         [--claim-token TOKEN] [--overwrite] [--json]
+minisite watch <path> [publish options]
+minisite diff <slug> [path]
+minisite pull <slug> [dir] [--force]
+minisite prune <slug> [--keep N] [--dry-run]
+minisite doctor
 minisite ls
 minisite get <slug>
 minisite open <slug> [--version <versionId>]
@@ -109,6 +116,7 @@ minisite versions <slug>
 minisite rollback <slug> <versionId>
 minisite rm <slug>
 minisite claim <slug|url> --claim-token TOKEN
+minisite password <slug> <password> | --clear
 minisite gc [--force]
 minisite token
 minisite health
@@ -118,6 +126,12 @@ minisite mcp
 
 `publish` writes `.minisite/site.json` in the published directory. The next
 `publish` from that directory updates the same slug unless `--new` is passed.
+`--anonymous` publishes without the saved token and returns a 24-hour claim
+URL; `--permanent` clears a TTL.
+
+`watch` republishes on file changes. `diff` compares local files with the live
+version, `pull` downloads a version into a directory, `prune` removes old
+historical versions, and `doctor` checks the daemon, token, disk, and GC.
 
 ## API subset
 
@@ -144,8 +158,19 @@ Publishing is here.now's three-call flow: create/update with a manifest,
 `PUT` bytes to signed local URLs, then finalize. Supports `hash`-based upload
 skipping, idempotent finalize (`replayed`), byte-identical `unchanged`,
 `baseVersionId` conflict detection, pending-version replacement, upload
-refresh, TTL applied at finalize, anonymous sites + claim, and here.now's
-error/retry shapes.
+refresh, TTL applied at finalize, anonymous sites + claim, per-site password
+protection, and here.now's error/retry shapes.
+
+### Access
+
+`PATCH /api/v1/publish/:slug/metadata` with `{"password": "secret"}` enables a
+server-side password gate; `{"password": null}` removes it. The gate covers
+the site, label aliases, and preview hosts. The CLI equivalent is:
+
+```bash
+minisite password <slug> secret
+minisite password <slug> --clear
+```
 
 Compatibility with the upstream agent skill is a goal: the published
 `here.now/skill` `publish.sh` v1.35.2 can target the daemon with
@@ -170,6 +195,7 @@ Server environment variables:
 | `TOKEN_FILE` | `$DATA_DIR/token` | Token file |
 | `ALLOW_ANONYMOUS` | `true` | Allow anonymous publishes |
 | `ANONYMOUS_TTL_SECONDS` | `86400` | Anonymous site lifetime |
+| `DEFAULT_TTL_SECONDS` | `0` | TTL for new authenticated sites; `0` = permanent |
 | `MAX_FILES` | `2500` | Files per version |
 | `MAX_VERSION_BYTES` | `10 GiB` | Version size cap |
 | `MAX_FILE_BYTES_ANON` | `250 MiB` | Per-file cap, anonymous |
@@ -227,13 +253,16 @@ bash test/e2e.sh
 
 The test suite covers publish/finalize semantics, unchanged/conflicts,
 anonymous claim, TTL/GC, serving rules, compression/wasm/COI, limits, auth,
-and host/traversal safety. `test/e2e.sh` starts a real daemon, publishes
-through the CLI, fetches live/preview/label hosts, exercises rollback, and
-optionally runs here.now's `publish.sh` against the daemon.
+password gates, default TTL, and host/traversal safety. `test/e2e.sh` starts a
+real daemon, publishes through the CLI, fetches live/preview/label hosts,
+exercises rollback, and optionally runs here.now's `publish.sh` against the
+daemon.
 
 ## Known v1 limitations
 
-- Preview hosts are reachable from the local machine without an auth gate.
-- Password/restricted access, folders, workspaces, custom domains, Site Data,
-  and proxy routes are not implemented.
+- Restricted email/domain access, folders, workspaces, custom domains, Site
+  Data, and proxy routes are not implemented.
+- Preview hosts are local-only unless the site has a password; there is no
+  separate per-preview access policy.
+- v1 is single-tenant: one token, no per-user quotas or audit.
 - OrbStack custom domains are `.local` only; use the plain profile elsewhere.

@@ -15,6 +15,11 @@ import {
   isPrecompressible,
   isVideoType,
 } from "./mime.js";
+import {
+  isAuthorized,
+  isPasswordProtected,
+  passwordPage,
+} from "./access.js";
 
 function parseRange(value, size) {
   const match = /^bytes=(\d*)-(\d*)$/.exec(String(value).trim());
@@ -87,10 +92,11 @@ function crossOriginHeaders(version) {
   };
 }
 
-function siteCacheControl(version, filePath) {
-  if (version && version.hasWasm) return "no-cache";
-  if (isHtmlType(guessContentType(filePath))) return "no-cache";
-  return "public, max-age=3600";
+function siteCacheControl(version, filePath, isPrivate = false) {
+  const prefix = isPrivate ? "private, " : "";
+  if (version && version.hasWasm) return `${prefix}no-cache`;
+  if (isHtmlType(guessContentType(filePath))) return `${prefix}no-cache`;
+  return isPrivate ? "private, max-age=3600" : "public, max-age=3600";
 }
 
 function pickVariant(store, version, filePath, acceptEncoding) {
@@ -307,6 +313,24 @@ export function serveSite(req, res, config, store, site, version) {
     sendText(req, res, 410, "Gone", { "Cache-Control": "no-store" });
     return;
   }
+  const passwordProtected = isPasswordProtected(site);
+  if (passwordProtected && !isAuthorized(req, store, site)) {
+    if (req.method === "GET" || req.method === "HEAD") {
+      const url = new URL(req.url, "http://minisite.invalid");
+      sendHtml(
+        req,
+        res,
+        401,
+        passwordPage(site, `${url.pathname}${url.search}`),
+        { "Cache-Control": "no-store" },
+      );
+    } else {
+      sendText(req, res, 401, "Password required", {
+        "Cache-Control": "no-store",
+      });
+    }
+    return;
+  }
   if (!version) {
     sendHtml(req, res, 200, placeholderHtml(site), {
       "Cache-Control": "no-store",
@@ -373,7 +397,7 @@ export function serveSite(req, res, config, store, site, version) {
         cache ??
         (status === 404
           ? "no-store"
-          : siteCacheControl(versionMeta, file.path)),
+          : siteCacheControl(versionMeta, file.path, passwordProtected)),
       versionId: version.id,
       headers: fileHeaders(headers),
       coi,
@@ -414,7 +438,11 @@ export function serveSite(req, res, config, store, site, version) {
         res,
         200,
         viewerHtml(site, version, single),
-        fileHeaders(),
+        fileHeaders({
+          "Cache-Control": passwordProtected
+            ? "private, no-cache"
+            : "no-cache",
+        }),
       );
       return;
     }
@@ -433,7 +461,11 @@ export function serveSite(req, res, config, store, site, version) {
       res,
       200,
       listingHtml(site, version, "", children),
-      fileHeaders({ "Cache-Control": "no-cache" }),
+      fileHeaders({
+        "Cache-Control": passwordProtected
+          ? "private, no-cache"
+          : "no-cache",
+      }),
     );
     return;
   }
@@ -474,7 +506,11 @@ export function serveSite(req, res, config, store, site, version) {
         res,
         200,
         listingHtml(site, version, filePath, children),
-        fileHeaders({ "Cache-Control": "no-cache" }),
+        fileHeaders({
+          "Cache-Control": passwordProtected
+            ? "private, no-cache"
+            : "no-cache",
+        }),
       );
       return;
     }

@@ -5,10 +5,16 @@ import http from "node:http";
 import https from "node:https";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { formatBytes, hashFile, sleep } from "./util.js";
+import {
+  encodedPath,
+  formatBytes,
+  hashFile,
+  safeRelativePath,
+  sleep,
+} from "./util.js";
 import { guessContentType } from "./mime.js";
 
-const DEFAULT_BASE_URL = "http://localhost:8787";
+const DEFAULT_BASE_URL = "http://127.0.0.1:8787";
 
 export class ApiError extends Error {
   constructor(status, body, message) {
@@ -323,6 +329,140 @@ async function finalize(settings, finalizeUrl, versionId) {
   throw lastError || new Error("Finalize timed out");
 }
 
+export async function fetchRaw(settings, url) {
+  const headers = {};
+  if (settings.token) headers.authorization = `Bearer ${settings.token}`;
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
+    const text = await res.text();
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { error: text };
+    }
+    throw new ApiError(res.status, body);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+export async function diffSite(settings, slug, target) {
+  const local = await collectFiles(target);
+  const live = await apiRequest(
+    settings,
+    `/api/v1/publish/${encodeURIComponent(slug)}/files`,
+  );
+  const localMap = new Map(local.files.map((file) => [file.path, file]));
+  const liveMap = new Map(live.files.map((file) => [file.path, file]));
+  const added = [];
+  const removed = [];
+  const changed = [];
+  const unchanged = [];
+  for (const [filePath, file] of localMap) {
+    const remote = liveMap.get(filePath);
+    if (!remote) added.push(filePath);
+    else if (remote.hash !== file.hash) changed.push(filePath);
+    else unchanged.push(filePath);
+  }
+  for (const filePath of liveMap.keys()) {
+    if (!localMap.has(filePath)) removed.push(filePath);
+  }
+  return {
+    slug,
+    currentVersionId: live.currentVersionId,
+    added: added.sort(),
+    removed: removed.sort(),
+    changed: changed.sort(),
+    unchanged: unchanged.sort(),
+  };
+}
+
+export async function pullSite(settings, slug, target, { force = false } = {}) {
+  const details = await apiRequest(
+    settings,
+    `/api/v1/publish/${encodeURIComponent(slug)}`,
+  );
+  const listing = await apiRequest(
+    settings,
+    `/api/v1/publish/${encodeURIComponent(slug)}/files`,
+  );
+  const abs = path.resolve(target);
+  if (fs.existsSync(abs)) {
+    const entries = fs.readdirSync(abs);
+    if (entries.length && !force) {
+      throw new Error(
+        `${abs} is not empty; pass --force to overwrite matching files`,
+      );
+    }
+  }
+  fs.mkdirSync(abs, { recursive: true });
+  for (const file of listing.files) {
+    const relative = safeRelativePath(file.path);
+    if (!relative) throw new Error(`Unsafe file path: ${file.path}`);
+    const destination = path.join(abs, relative);
+    if (!destination.startsWith(`${abs}${path.sep}`) && destination !== abs) {
+      throw new Error(`Unsafe file path: ${file.path}`);
+    }
+    const url = `${settings.baseUrl}/api/v1/publish/${encodeURIComponent(
+      slug,
+    )}/files/${encodedPath(file.path)}`;
+    const bytes = await fetchRaw(settings, url);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, bytes);
+  }
+  writeLink(abs, {
+    baseUrl: settings.baseUrl,
+    slug,
+    siteUrl: details.siteUrl,
+    primaryUrl: details.primaryUrl,
+    versionId: details.currentVersionId,
+    label: details.label || null,
+    path: abs,
+    updatedAt: new Date().toISOString(),
+  });
+  return {
+    slug,
+    dir: abs,
+    files: listing.files.length,
+    currentVersionId: details.currentVersionId,
+  };
+}
+
+export async function pruneSite(
+  settings,
+  slug,
+  { keep = 5, dryRun = false } = {},
+) {
+  if (!Number.isInteger(keep) || keep < 1) {
+    throw new Error("--keep must be a positive integer");
+  }
+  const data = await apiRequest(
+    settings,
+    `/api/v1/publish/${encodeURIComponent(slug)}/versions`,
+  );
+  const historical = data.versions.filter((version) => !version.current);
+  const remove = historical.slice(keep);
+  const deleted = [];
+  for (const version of remove) {
+    if (!dryRun) {
+      await apiRequest(
+        settings,
+        `/api/v1/publish/${encodeURIComponent(slug)}/versions/${encodeURIComponent(
+          version.versionId,
+        )}`,
+        { method: "DELETE" },
+      );
+    }
+    deleted.push(version.versionId);
+  }
+  return {
+    slug,
+    kept: historical.slice(0, keep).map((version) => version.versionId),
+    deleted,
+    dryRun,
+  };
+}
+
 export function normalizeBaseUrl(value) {
   return String(value || DEFAULT_BASE_URL).replace(/\/+$/, "");
 }
@@ -365,7 +505,15 @@ export async function publishTarget(settings, options) {
     })),
   };
   if (options.label) body.label = options.label;
-  if (options.ttlSeconds !== undefined && options.ttlSeconds !== null) {
+  if (
+    options.permanent &&
+    options.ttlSeconds !== undefined &&
+    options.ttlSeconds !== null
+  ) {
+    throw new Error("--permanent cannot be combined with --ttl");
+  }
+  if (options.permanent) body.ttlSeconds = null;
+  else if (options.ttlSeconds !== undefined && options.ttlSeconds !== null) {
     body.ttlSeconds = options.ttlSeconds;
   }
   if (options.spa) body.spaMode = true;

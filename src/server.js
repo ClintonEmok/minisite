@@ -42,6 +42,7 @@ import {
 } from "./publish.js";
 import { parseHost, previewUrl, requestOrigin, siteUrl } from "./urls.js";
 import { serveBlob, sendHtml, sendJson, sendText, serveSite } from "./serve.js";
+import { handleUnlock } from "./access.js";
 
 const MAX_JSON = 5 * 1024 * 1024;
 
@@ -663,6 +664,10 @@ async function handle(req, res, config, store, locks, gcState) {
           ? store.version(site.current_version)
           : null;
       }
+      if (url.pathname === "/__unlock" && req.method === "POST") {
+        await handleUnlock(req, res, config, store, site);
+        return;
+      }
       serveSite(req, res, config, store, site, version);
       return;
     }
@@ -690,6 +695,7 @@ export function createApp(overrides = {}) {
   ensureToken(config);
   const store = openStore(config.dataDir);
   ensureUploadSecret(store);
+  if (!store.meta("cookie_secret")) store.setMeta("cookie_secret", randomId(32));
   ensureDir(path.join(config.dataDir, "objects"));
   ensureDir(path.join(config.dataDir, "tmp"));
   const locks = new Set();

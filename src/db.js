@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS sites (
   pending_version TEXT,
   display_name TEXT,
   display_description TEXT,
+  access_mode TEXT NOT NULL DEFAULT 'anyone_with_link',
+  password_hash TEXT,
+  password_salt TEXT,
   expires_at INTEGER,
   claimed_at INTEGER,
   created_at INTEGER NOT NULL,
@@ -124,9 +127,19 @@ const SITE_FIELDS = new Set([
   "pending_version",
   "display_name",
   "display_description",
+  "access_mode",
+  "password_hash",
+  "password_salt",
   "expires_at",
   "claimed_at",
 ]);
+
+function ensureColumn(db, table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((entry) => entry.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
 
 export class Store {
   constructor(db) {
@@ -137,6 +150,9 @@ export class Store {
     fs.mkdirSync(dataDir, { recursive: true });
     const db = new DatabaseSync(path.join(dataDir, "here.db"));
     db.exec(SCHEMA);
+    ensureColumn(db, "sites", "access_mode", "TEXT NOT NULL DEFAULT 'anyone_with_link'");
+    ensureColumn(db, "sites", "password_hash", "TEXT");
+    ensureColumn(db, "sites", "password_salt", "TEXT");
     return new Store(db);
   }
 

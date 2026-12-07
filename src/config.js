@@ -70,6 +70,10 @@ export function loadConfig(overrides = {}) {
       overrides.anonymousTtlSeconds ?? process.env.ANONYMOUS_TTL_SECONDS,
       86400,
     ),
+    defaultTtlSeconds: int(
+      overrides.defaultTtlSeconds ?? process.env.DEFAULT_TTL_SECONDS,
+      0,
+    ),
     maxFiles: int(overrides.maxFiles ?? process.env.MAX_FILES, 2500),
     maxVersionBytes: int(
       overrides.maxVersionBytes ?? process.env.MAX_VERSION_BYTES,

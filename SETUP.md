@@ -30,11 +30,11 @@ Terminal 2:
 ```bash
 cd <repo>
 TOKEN=$(cat data/token)
-node src/cli.js init --base-url http://localhost:8787 --token "$TOKEN"
+node src/cli.js init --base-url http://127.0.0.1:8787 --token "$TOKEN"
 node src/cli.js publish ./examples/hello --label hello
 ```
 
-Open `http://localhost:8787` for the dashboard, or the URL printed by
+Open `http://127.0.0.1:8787` for the dashboard, or the URL printed by
 `publish`.
 
 Optional, to get a `minisite` command on PATH:
@@ -72,7 +72,7 @@ docker compose -f compose.orbstack.yml exec -T minisite \
 Configure the CLI. Use the loopback API so Node does not need OrbStack’s CA:
 
 ```bash
-export MINISITE_URL=http://localhost:8787
+export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
 node src/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
 ```
@@ -89,7 +89,7 @@ URLs:
 https://hello.sites.local/                         readable label
 https://{slug}.sites.local/                        canonical slug
 http://hello.localhost:8787/                       local HTTP alias
-http://localhost:8787/                             dashboard
+http://127.0.0.1:8787/                             dashboard
 ```
 
 ### OrbStack HTTPS and certificates
@@ -104,7 +104,7 @@ curl --cacert /tmp/orbstack-ca.pem https://sites.local/healthz
 export NODE_EXTRA_CA_CERTS=/tmp/orbstack-ca.pem
 ```
 
-If you only need the CLI, keep `MINISITE_URL=http://localhost:8787`; the site
+If you only need the CLI, keep `MINISITE_URL=http://127.0.0.1:8787`; the site
 URLs still use HTTPS.
 
 ## 4. Plain Docker
@@ -119,14 +119,14 @@ docker compose -f compose.plain.yml exec -T minisite \
 Configure:
 
 ```bash
-export MINISITE_URL=http://localhost:8787
+export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
 node src/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
 node src/cli.js publish ./examples/hello
 ```
 
 Sites are at `http://{slug}.localhost:8787/`; the dashboard is
-`http://localhost:8787/`.
+`http://127.0.0.1:8787/`.
 
 ## 5. Install the agent skill
 
@@ -184,6 +184,8 @@ Options:
 ```bash
 --label NAME        readable alias
 --new               new site instead of updating the linked one
+--anonymous         publish without the saved token (24h + claim URL)
+--permanent         clear a TTL and keep the site permanent
 --spa               serve index.html for unknown paths
 --coi               COOP/COEP for threaded WebAssembly
 --ttl SECONDS       expiry for authenticated sites
@@ -191,6 +193,16 @@ Options:
 --name/--desc       owner-facing metadata
 --overwrite         skip baseVersionId conflict checking
 --json              machine-readable output
+```
+
+Watch, compare, restore, and prune:
+
+```bash
+minisite watch ./my-site --new       # republish on change
+minisite diff <slug> ./my-site       # local vs live
+minisite pull <slug> ./restored --force
+minisite prune <slug> --keep 5
+minisite doctor
 ```
 
 Versions:
@@ -207,10 +219,15 @@ TTL and anonymous sites:
 # authenticated, expires 24h after finalize
 minisite publish ./my-site --ttl 86400
 
-# anonymous: use a fresh config directory so no token is sent
-MINISITE_CONFIG_DIR=$(mktemp -d) MINISITE_TOKEN= \
-  minisite publish ./my-site --new
+# clear a TTL and keep it permanent
+minisite publish ./my-site --permanent
+
+# anonymous, 24h + claim URL
+minisite publish ./my-site --new --anonymous
 ```
+
+Set `DEFAULT_TTL_SECONDS` on the daemon to give every new authenticated site
+a TTL by default; `0` keeps the here.now default of permanent.
 
 Anonymous sites expire after 24 hours and return a one-time claim URL. Claim
 them to keep them permanently:
@@ -219,12 +236,25 @@ them to keep them permanently:
 minisite claim <slug> --claim-token <token>
 ```
 
+## 6a. Access
+
+Password-protect a site:
+
+```bash
+minisite password <slug> secret
+minisite password <slug> --clear
+```
+
+The server-side gate covers the canonical slug URL, label aliases, and
+preview hosts. It uses an HttpOnly signed cookie and scrypt password hashing.
+Restricted email/domain access is still out of scope for v1.
+
 ## 7. Operate
 
 Health and GC:
 
 ```bash
-curl -s http://localhost:8787/healthz | jq .
+curl -s http://127.0.0.1:8787/healthz | jq .
 minisite gc --force
 ```
 
@@ -283,15 +313,21 @@ Another publish moved the live version. Reconcile with
 A site accepts 60 published versions per rolling hour. Batch edits and wait
 for the `retry_after` window.
 
+**Password loop**
+If a password-protected site keeps showing the password form, the browser is
+not sending the cookie. Check the site host, clear cookies for that host, and
+unlock again. `minisite password <slug> --clear` removes the gate.
+
 ## 9. Security notes
 
 - The daemon binds to loopback in the provided local profiles. It is not
   reachable from the LAN by default.
-- Site reads are public to anything that can reach the daemon; mutations
-  require the local token.
-- Do not expose the anonymous publish endpoint to an untrusted network.
-- v1 is single-tenant: one token, no per-site visitor passwords, no per-user
-  quotas or audit. Use one instance per team if you need isolation.
+- Site reads are public by default; add a password before sharing links.
+- Mutations require the local token. Do not expose the anonymous publish
+  endpoint to an untrusted network.
+- v1 is single-tenant: one token, no per-user quotas or audit. Password
+  protection exists, but restricted email/domain access does not. Use one
+  instance per team if you need isolation.
 - Static files only. No server-side execution.
 
 ## 10. Team/ZPA note

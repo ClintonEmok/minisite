@@ -380,6 +380,22 @@ test("anonymous publishing and claim", async (t) => {
   assert.equal(details.json.expiresAt, null);
 });
 
+test("default TTL applies to authenticated creates", async (t) => {
+  const app = await startTestApp({ defaultTtlSeconds: 3600 });
+  t.after(() => app.stop());
+  const dir = tmpSite({ "index.html": "<h1>default ttl</h1>" });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pub = await publishDir(app, dir);
+  assert.equal(pub.final.status, 200, pub.final.text);
+  const details = await jsonRequest(app.port, {
+    path: `/api/v1/publish/${pub.final.json.slug}`,
+    token: TOKEN,
+  });
+  assert.equal(details.status, 200);
+  assert.ok(details.json.expiresAt);
+  assert.ok(new Date(details.json.expiresAt).getTime() > Date.now());
+});
+
 test("TTL expiry and GC", async (t) => {
   const app = await startTestApp();
   t.after(() => app.stop());
@@ -577,13 +593,64 @@ test("metadata, claim page, skill and delete", async (t) => {
   assert.equal(route.status, 200);
   assert.match(route.text, /meta/);
 
-  const unsupported = await jsonRequest(app.port, {
+  const lockedMeta = await jsonRequest(app.port, {
     method: "PATCH",
     path: `/api/v1/publish/${slug}/metadata`,
-    body: { password: "x" },
+    body: { password: "secret" },
     token: TOKEN,
   });
-  assert.equal(unsupported.status, 501);
+  assert.equal(lockedMeta.status, 200, lockedMeta.text);
+  assert.equal(lockedMeta.json.passwordProtected, true);
+
+  const locked = await request(app.port, {
+    host: `meta.localhost:${app.port}`,
+    path: "/some/route",
+  });
+  assert.equal(locked.status, 401);
+  assert.match(locked.text, /password protected/i);
+
+  const wrong = await request(app.port, {
+    method: "POST",
+    host: `meta.localhost:${app.port}`,
+    path: "/__unlock",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "password=wrong&next=%2Fsome%2Froute",
+  });
+  assert.equal(wrong.status, 401);
+  assert.match(wrong.text, /Incorrect password/);
+
+  const unlock = await request(app.port, {
+    method: "POST",
+    host: `meta.localhost:${app.port}`,
+    path: "/__unlock",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "password=secret&next=%2Fsome%2Froute",
+  });
+  assert.equal(unlock.status, 303);
+  const setCookie = unlock.headers["set-cookie"];
+  assert.ok(setCookie);
+  const cookie = String(setCookie[0] || setCookie).split(";")[0];
+  const unlocked = await request(app.port, {
+    host: `meta.localhost:${app.port}`,
+    path: "/some/route",
+    headers: { cookie },
+  });
+  assert.equal(unlocked.status, 200);
+  assert.match(unlocked.text, /meta/);
+
+  const cleared = await jsonRequest(app.port, {
+    method: "PATCH",
+    path: `/api/v1/publish/${slug}/metadata`,
+    body: { password: null },
+    token: TOKEN,
+  });
+  assert.equal(cleared.status, 200, cleared.text);
+  assert.equal(cleared.json.passwordProtected, false);
+  const openAgain = await request(app.port, {
+    host: `meta.localhost:${app.port}`,
+    path: "/some/route",
+  });
+  assert.equal(openAgain.status, 200);
 
   const skill = await request(app.port, {
     host: `localhost:${app.port}`,

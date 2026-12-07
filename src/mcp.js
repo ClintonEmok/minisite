@@ -20,6 +20,8 @@ const TOOLS = [
         slug: { type: "string", description: "Update this canonical slug" },
         label: { type: "string", description: "Optional readable alias label" },
         new: { type: "boolean", description: "Create a new site instead of updating the linked one" },
+        anonymous: { type: "boolean", description: "Publish without the saved token (24h + claim URL)" },
+        permanent: { type: "boolean", description: "Clear any TTL and keep the site permanent" },
         spa: { type: "boolean", description: "Enable SPA routing" },
         coi: { type: "boolean", description: "Enable COOP/COEP headers" },
         ttlSeconds: { type: "integer", description: "Expiry in seconds (authenticated sites)" },
@@ -77,6 +79,48 @@ const TOOLS = [
       required: ["slug", "versionId"],
     },
   },
+  {
+    name: "claim_site",
+    description: "Claim an anonymous site with its claim token, making it permanent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string" },
+        claimToken: { type: "string" },
+      },
+      required: ["slug", "claimToken"],
+    },
+  },
+  {
+    name: "set_metadata",
+    description: "Update site metadata, TTL, password, label, SPA mode, or cross-origin isolation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string" },
+        ttlSeconds: { type: ["integer", "null"] },
+        password: { type: ["string", "null"] },
+        label: { type: ["string", "null"] },
+        displayName: { type: "string" },
+        displayDescription: { type: "string" },
+        spaMode: { type: "boolean" },
+        crossOriginIsolation: { type: "boolean" },
+      },
+      required: ["slug"],
+    },
+  },
+  {
+    name: "delete_version",
+    description: "Permanently delete one historical version (not the live version).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string" },
+        versionId: { type: "string" },
+      },
+      required: ["slug", "versionId"],
+    },
+  },
 ];
 
 function send(message) {
@@ -99,12 +143,16 @@ async function callTool(name, args, settings) {
   switch (name) {
     case "publish_site": {
       if (!args.path) throw new Error("path is required");
-      return publishTarget(settings, {
+      const effectiveSettings = args.anonymous
+        ? { ...settings, token: null }
+        : settings;
+      return publishTarget(effectiveSettings, {
         target: args.path,
         slug: args.slug,
         label: args.label,
         claimToken: args.claimToken,
         newSite: Boolean(args.new),
+        permanent: Boolean(args.permanent),
         spa: Boolean(args.spa),
         coi: Boolean(args.coi),
         ttlSeconds: args.ttlSeconds,
@@ -147,6 +195,46 @@ async function callTool(name, args, settings) {
           args.versionId,
         )}/restore`,
         { method: "POST", body: {} },
+      );
+    case "claim_site":
+      if (!args.slug || !args.claimToken) {
+        throw new Error("slug and claimToken are required");
+      }
+      return apiRequest(
+        settings,
+        `/api/v1/publish/${encodeURIComponent(args.slug)}/claim`,
+        { method: "POST", body: { claimToken: args.claimToken } },
+      );
+    case "set_metadata": {
+      if (!args.slug) throw new Error("slug is required");
+      const body = {};
+      for (const key of [
+        "ttlSeconds",
+        "password",
+        "label",
+        "displayName",
+        "displayDescription",
+        "spaMode",
+        "crossOriginIsolation",
+      ]) {
+        if (Object.prototype.hasOwnProperty.call(args, key)) body[key] = args[key];
+      }
+      return apiRequest(
+        settings,
+        `/api/v1/publish/${encodeURIComponent(args.slug)}/metadata`,
+        { method: "PATCH", body },
+      );
+    }
+    case "delete_version":
+      if (!args.slug || !args.versionId) {
+        throw new Error("slug and versionId are required");
+      }
+      return apiRequest(
+        settings,
+        `/api/v1/publish/${encodeURIComponent(args.slug)}/versions/${encodeURIComponent(
+          args.versionId,
+        )}`,
+        { method: "DELETE" },
       );
     default:
       throw new Error(`Unknown tool: ${name}`);

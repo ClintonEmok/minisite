@@ -17,6 +17,7 @@ import {
 } from "./util.js";
 import { generateSlug, normalizeLabel } from "./slugs.js";
 import { guessContentType } from "./mime.js";
+import { hashPassword, isPasswordProtected } from "./access.js";
 import {
   claimUrl,
   controlUrl,
@@ -126,12 +127,16 @@ function booleanSetting(input, key, fallback) {
   return input[key];
 }
 
-function ttlIntent(body, creating, ownership) {
+function ttlIntent(body, creating, ownership, config) {
   if (!has(body, "ttlSeconds")) {
     if (creating) {
-      return ownership === "personal"
-        ? { action: "set", seconds: null }
-        : { action: "preserve", seconds: null };
+      if (ownership !== "personal") {
+        return { action: "preserve", seconds: null };
+      }
+      return {
+        action: "set",
+        seconds: config.defaultTtlSeconds > 0 ? config.defaultTtlSeconds : null,
+      };
     }
     return { action: "preserve", seconds: null };
   }
@@ -386,7 +391,7 @@ function createPendingVersion(store, config, site, body, { creating, client }) {
     "crossOriginIsolation",
     Boolean(current?.cross_origin_isolation),
   );
-  const ttl = ttlIntent(body, creating, ownership);
+  const ttl = ttlIntent(body, creating, ownership, config);
   if (body.baseVersionId !== undefined && creating) {
     bad("baseVersionId is only valid on updates");
   }
@@ -906,13 +911,6 @@ export function patchMetadata(store, config, slug, body) {
   if (site.expires_at && site.expires_at < Date.now()) {
     throw new HttpError(410, "gone", "This site has expired");
   }
-  if (has(body, "password") && body.password !== undefined) {
-    throw new HttpError(
-      501,
-      "not_supported",
-      "Password and restricted access are planned for v1.1",
-    );
-  }
   if (has(body, "folder") && body.folder !== null && body.folder !== undefined) {
     throw new HttpError(400, "folders_not_supported", "Folders are not part of minisite v1");
   }
@@ -924,6 +922,24 @@ export function patchMetadata(store, config, slug, body) {
   const siteFields = {};
   const display = displayInput(body);
   Object.assign(siteFields, display);
+  if (has(body, "password")) {
+    if (body.password === null) {
+      siteFields.access_mode = "anyone_with_link";
+      siteFields.password_hash = null;
+      siteFields.password_salt = null;
+    } else if (
+      typeof body.password === "string" &&
+      body.password.length >= 1 &&
+      body.password.length <= 128
+    ) {
+      const password = hashPassword(body.password);
+      siteFields.access_mode = "password";
+      siteFields.password_hash = password.hash;
+      siteFields.password_salt = password.salt;
+    } else {
+      bad("password must be a string of 1 to 128 characters, or null");
+    }
+  }
   if (has(body, "ttlSeconds")) {
     if (body.ttlSeconds === null) siteFields.expires_at = null;
     else if (Number.isInteger(body.ttlSeconds) && body.ttlSeconds >= 1) {
@@ -968,7 +984,7 @@ export function patchMetadata(store, config, slug, body) {
   const freshVersion = store.version(current.id);
   return {
     success: true,
-    passwordProtected: false,
+    passwordProtected: isPasswordProtected(fresh),
     spaMode: Boolean(freshVersion.spa_mode),
     crossOriginIsolation: Boolean(freshVersion.cross_origin_isolation),
     metadata: {
@@ -1072,6 +1088,7 @@ export function listPublications(store, config) {
         displayDescription: site.display_description,
         ownership: site.ownership,
         label: site.label,
+        passwordProtected: isPasswordProtected(site),
         folder: null,
       };
     }),
@@ -1115,6 +1132,8 @@ export function publicationDetails(store, config, slug) {
     },
     folder: null,
     crossOriginIsolation: Boolean(current?.cross_origin_isolation),
+    passwordProtected: isPasswordProtected(site),
+    accessMode: site.access_mode || "anyone_with_link",
     manifest,
     ownership: site.ownership,
   };

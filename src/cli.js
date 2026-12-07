@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import fs from "node:fs";
 import path from "node:path";
 
 import {
   ApiError,
   apiRequest,
   describeError,
+  diffSite,
   formatPublishResult,
   generateToken,
   loadClientSettings,
   openUrl,
+  pruneSite,
   publishTarget,
+  pullSite,
+  readLink,
   saveClientSettings,
   settingsPath,
   slugFromTarget,
@@ -24,6 +29,11 @@ const HELP = `minisite — local here.now-compatible static sites
 Usage:
   minisite init [--orbstack] [--base-url URL] [--token TOKEN]
   minisite publish [path] [options]
+  minisite watch [path] [options]
+  minisite diff <slug> [path]
+  minisite pull <slug> [dir] [--force]
+  minisite prune <slug> [--keep N] [--dry-run]
+  minisite doctor
   minisite ls
   minisite get <slug>
   minisite open <slug> [--version <versionId>]
@@ -31,6 +41,7 @@ Usage:
   minisite rollback <slug> <versionId>
   minisite rm <slug>
   minisite claim <slug|url> --claim-token TOKEN
+  minisite password <slug> <password> | --clear
   minisite gc [--force]
   minisite token
   minisite health
@@ -41,6 +52,8 @@ Publish options:
   --slug SLUG          Update an existing site by canonical slug
   --label LABEL        Optional readable alias ({label}.sites.local)
   --new                Create a new site instead of updating the linked one
+  --anonymous          Publish without the saved token (24h + claim URL)
+  --permanent          Clear any TTL and keep the site permanent
   --spa                Enable SPA routing
   --coi                Enable COOP/COEP for threaded WebAssembly
   --ttl SECONDS        Expiry for authenticated sites
@@ -53,7 +66,7 @@ Publish options:
   --json               Machine-readable output
 
 Global options:
-  --base-url URL       API base (default: http://localhost:8787)
+  --base-url URL       API base (default: http://127.0.0.1:8787)
   --token TOKEN        Local bearer token
   --help               Show this help
 
@@ -98,7 +111,7 @@ async function commandInit(values) {
     token: values.token,
   });
   const baseUrl = values.orbstack
-    ? "http://localhost:8787"
+    ? "http://127.0.0.1:8787"
     : values["base-url"] || settings.baseUrl;
   const token = values.token || settings.token || generateToken();
   saveClientSettings({ baseUrl, token });
@@ -114,24 +127,31 @@ async function commandInit(values) {
   console.log(`token: ${token}`);
 }
 
-async function commandPublish(values, positionals) {
-  const settings = loadClientSettings(values);
-  const target = positionals[1] || ".";
-  const ttl = parseIntOption(values.ttl, "--ttl");
-  const result = await publishTarget(settings, {
-    target,
+function publishOptions(values) {
+  return {
     slug: values.slug,
     label: values.label,
     claimToken: values["claim-token"],
     newSite: Boolean(values.new),
+    permanent: Boolean(values.permanent),
     spa: Boolean(values.spa),
     coi: Boolean(values.coi),
-    ttlSeconds: ttl,
+    ttlSeconds: parseIntOption(values.ttl, "--ttl"),
     title: values.title,
     description: values.description,
     displayName: values.name,
     displayDescription: values.desc,
     overwrite: Boolean(values.overwrite),
+  };
+}
+
+async function commandPublish(values, positionals) {
+  const settings = loadClientSettings(values);
+  if (values.anonymous) settings.token = null;
+  const target = positionals[1] || ".";
+  const result = await publishTarget(settings, {
+    ...publishOptions(values),
+    target,
   });
   if (values.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -139,6 +159,152 @@ async function commandPublish(values, positionals) {
     console.log(result.siteUrl);
     console.error(formatPublishResult(result));
   }
+}
+
+async function commandWatch(values, positionals) {
+  const settings = loadClientSettings(values);
+  if (values.anonymous) settings.token = null;
+  const target = path.resolve(positionals[1] || ".");
+  const stat = fs.statSync(target);
+  const watchDir = stat.isDirectory() ? target : path.dirname(target);
+  const options = publishOptions(values);
+  let running = false;
+  let pending = false;
+  let timer = null;
+  let created = false;
+
+  const publish = async () => {
+    if (running) {
+      pending = true;
+      return;
+    }
+    running = true;
+    try {
+      const result = await publishTarget(settings, {
+        ...options,
+        newSite: options.newSite && !created,
+        target,
+      });
+      created = true;
+      console.log(
+        `${new Date().toLocaleTimeString()} ${result.siteUrl} ${result.versionId}${
+          result.unchanged ? " unchanged" : ""
+        }`,
+      );
+    } catch (error) {
+      console.error(`publish failed: ${describeError(error)}`);
+    } finally {
+      running = false;
+      if (pending) {
+        pending = false;
+        setTimeout(publish, 250);
+      }
+    }
+  };
+
+  await publish();
+  const watcher = fs.watch(watchDir, { recursive: true }, (_event, filename) => {
+    if (!filename) return;
+    const rel = String(filename);
+    if (
+      rel === ".DS_Store" ||
+      rel.endsWith("/.DS_Store") ||
+      /(^|\/)(\.git|\.minisite|node_modules)(\/|$)/.test(rel)
+    ) {
+      return;
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(publish, 300);
+  });
+  watcher.on("error", (error) => console.error(`watch error: ${error.message}`));
+  console.log(`watching ${watchDir} (Ctrl-C to stop)`);
+  await new Promise(() => {});
+}
+
+async function commandDiff(values, positionals) {
+  const settings = loadClientSettings(values);
+  const link = readLink(process.cwd());
+  const slug = positionals[1] || link?.slug;
+  if (!slug) throw new Error("Usage: minisite diff <slug> [path]");
+  const target = positionals[2] || ".";
+  const result = await diffSite(settings, slug, target);
+  if (values.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  for (const [label, files] of [
+    ["added", result.added],
+    ["removed", result.removed],
+    ["changed", result.changed],
+    ["unchanged", result.unchanged],
+  ]) {
+    console.log(`${label}: ${files.length}`);
+    for (const file of files) console.log(`  ${file}`);
+  }
+}
+
+async function commandPull(values, positionals) {
+  const settings = loadClientSettings(values);
+  const slug = positionals[1];
+  if (!slug) throw new Error("Usage: minisite pull <slug> [dir]");
+  const dir = positionals[2] || slug;
+  const result = await pullSite(settings, slug, dir, {
+    force: Boolean(values.force),
+  });
+  if (values.json) console.log(JSON.stringify(result, null, 2));
+  else console.log(`pulled ${result.files} files into ${result.dir}`);
+}
+
+async function commandPrune(values, positionals) {
+  const settings = loadClientSettings(values);
+  const slug = positionals[1];
+  if (!slug) throw new Error("Usage: minisite prune <slug> [--keep N]");
+  const keep = parseIntOption(values.keep ?? "5", "--keep");
+  const result = await pruneSite(settings, slug, {
+    keep,
+    dryRun: Boolean(values["dry-run"]),
+  });
+  if (values.json) console.log(JSON.stringify(result, null, 2));
+  else {
+    console.log(`kept: ${result.kept.length}`);
+    console.log(`deleted: ${result.deleted.length}${result.dryRun ? " (dry run)" : ""}`);
+    for (const versionId of result.deleted) console.log(`  ${versionId}`);
+  }
+}
+
+async function commandDoctor(values) {
+  const settings = loadClientSettings(values);
+  let ok = true;
+  console.log(`base url: ${settings.baseUrl}`);
+  console.log(`token: ${settings.token ? "present" : "missing"}`);
+  if (!settings.token) ok = false;
+  try {
+    const health = await apiRequest(settings, "/healthz");
+    console.log(`health: ok (${health.service} ${health.version})`);
+    console.log(
+      `sites: ${health.sites}, disk: ${health.disk.usage}/${health.disk.quota}`,
+    );
+    if (health.gc) {
+      console.log(
+        `gc: interval=${health.gc.intervalMs}ms runs=${health.gc.runs} next=${health.gc.nextRunAt}`,
+      );
+      if (health.gc.lastError) {
+        ok = false;
+        console.log(`gc error: ${health.gc.lastError}`);
+      }
+    }
+  } catch (error) {
+    ok = false;
+    console.log(`health: FAILED — ${describeError(error)}`);
+  }
+  try {
+    const list = await apiRequest(settings, "/api/v1/publishes");
+    console.log(`auth: ok (${list.publishes.length} sites)`);
+  } catch (error) {
+    ok = false;
+    console.log(`auth: FAILED — ${describeError(error)}`);
+  }
+  if (!ok) process.exitCode = 1;
 }
 
 async function commandList(values) {
@@ -290,6 +456,29 @@ async function commandClaim(values, positionals) {
   else console.log(`claimed ${data.slug}: ${data.siteUrl}`);
 }
 
+async function commandPassword(values, positionals) {
+  const settings = loadClientSettings(values);
+  const slug = positionals[1];
+  if (!slug) throw new Error("Usage: minisite password <slug> <password> | --clear");
+  const password = values.clear ? null : positionals[2];
+  if (password === undefined) {
+    throw new Error("Provide a password or pass --clear");
+  }
+  const data = await apiRequest(
+    settings,
+    `/api/v1/publish/${encodeURIComponent(slug)}/metadata`,
+    { method: "PATCH", body: { password } },
+  );
+  if (values.json) console.log(JSON.stringify(data, null, 2));
+  else {
+    console.log(
+      data.passwordProtected
+        ? `password set for ${slug}`
+        : `password cleared for ${slug}`,
+    );
+  }
+}
+
 async function commandGc(values) {
   const settings = loadClientSettings(values);
   const data = await apiRequest(settings, "/api/v1/gc", {
@@ -348,6 +537,11 @@ async function main() {
       version: { type: "string" },
       force: { type: "boolean" },
       new: { type: "boolean" },
+      anonymous: { type: "boolean" },
+      permanent: { type: "boolean" },
+      keep: { type: "string" },
+      "dry-run": { type: "boolean" },
+      clear: { type: "boolean" },
       spa: { type: "boolean" },
       coi: { type: "boolean" },
       overwrite: { type: "boolean" },
@@ -376,6 +570,21 @@ async function main() {
     case "publish":
       await commandPublish(values, positionals);
       return;
+    case "watch":
+      await commandWatch(values, positionals);
+      return;
+    case "diff":
+      await commandDiff(values, positionals);
+      return;
+    case "pull":
+      await commandPull(values, positionals);
+      return;
+    case "prune":
+      await commandPrune(values, positionals);
+      return;
+    case "doctor":
+      await commandDoctor(values);
+      return;
     case "ls":
       await commandList(values);
       return;
@@ -396,6 +605,9 @@ async function main() {
       return;
     case "claim":
       await commandClaim(values, positionals);
+      return;
+    case "password":
+      await commandPassword(values, positionals);
       return;
     case "gc":
       await commandGc(values);
