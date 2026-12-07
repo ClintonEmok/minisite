@@ -1,7 +1,15 @@
+import type { IncomingMessage } from "node:http";
 import { publicPortSuffix } from "./config.js";
 import { isUlid } from "./util.js";
+import type { Config } from "./types.js";
 
-export function hostWithoutPort(host) {
+export type HostInfo =
+  | { kind: "control" }
+  | { kind: "site"; slugOrLabel: string; sub: string }
+  | { kind: "preview"; versionId: string; slug: string; sub: string }
+  | { kind: "unknown" };
+
+export function hostWithoutPort(host: string | string[] | undefined): string {
   if (!host) return "";
   let value = String(host).trim().toLowerCase();
   if (value.startsWith("[")) {
@@ -14,7 +22,7 @@ export function hostWithoutPort(host) {
   return value;
 }
 
-export function controlHosts(config) {
+export function controlHosts(config: Config): Set<string> {
   return new Set([
     config.publicBaseDomain,
     "localhost",
@@ -24,47 +32,47 @@ export function controlHosts(config) {
   ]);
 }
 
-export function siteHost(config, slug) {
+export function siteHost(config: Config, slug: string): string {
   return `${slug}.${config.publicBaseDomain}${publicPortSuffix(config)}`;
 }
 
-export function labelHost(config, label) {
+export function labelHost(config: Config, label: string): string {
   return `${label}.${config.publicBaseDomain}${publicPortSuffix(config)}`;
 }
 
-export function siteOrigin(config, slug) {
+export function siteOrigin(config: Config, slug: string): string {
   return `${config.publicScheme}://${siteHost(config, slug)}`;
 }
 
-export function siteUrl(config, slug) {
+export function siteUrl(config: Config, slug: string): string {
   return `${siteOrigin(config, slug)}/`;
 }
 
-export function labelUrl(config, label) {
+export function labelUrl(config: Config, label: string): string {
   return `${config.publicScheme}://${labelHost(config, label)}/`;
 }
 
-export function previewHost(config, versionId, slug) {
+export function previewHost(config: Config, versionId: string, slug: string): string {
   return `${String(versionId).toLowerCase()}--${slug}.${
     config.publicBaseDomain
   }${publicPortSuffix(config)}`;
 }
 
-export function previewUrl(config, versionId, slug) {
+export function previewUrl(config: Config, versionId: string, slug: string): string {
   return `${config.publicScheme}://${previewHost(config, versionId, slug)}/`;
 }
 
-export function controlUrl(config) {
+export function controlUrl(config: Config): string {
   return `${config.publicScheme}://${config.publicBaseDomain}${publicPortSuffix(
     config,
   )}`;
 }
 
-export function claimUrl(config, token) {
+export function claimUrl(config: Config, token: string): string {
   return `${controlUrl(config)}/c/${token}`;
 }
 
-export function requestOrigin(req, config) {
+export function requestOrigin(req: IncomingMessage, config: Config): string {
   const forwardedHost = config.trustProxy
     ? req.headers["x-forwarded-host"]
     : null;
@@ -82,7 +90,7 @@ export function requestOrigin(req, config) {
   return `${proto}://${host}`;
 }
 
-export function parseHost(host, config) {
+export function parseHost(host: string | undefined, config: Config): HostInfo {
   const hostname = hostWithoutPort(host);
   if (!hostname) return { kind: "unknown" };
 

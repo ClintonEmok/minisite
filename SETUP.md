@@ -19,7 +19,9 @@ Terminal 1:
 
 ```bash
 cd <repo>
-DATA_DIR=./data node src/server.js
+npm install
+npm run build
+DATA_DIR=./data node dist/server.js
 ```
 
 The server prints its listening URL and writes the token to
@@ -30,8 +32,8 @@ Terminal 2:
 ```bash
 cd <repo>
 TOKEN=$(cat data/token)
-node src/cli.js init --base-url http://127.0.0.1:8787 --token "$TOKEN"
-node src/cli.js publish ./examples/hello --label hello
+node dist/cli.js init --base-url http://127.0.0.1:8787 --token "$TOKEN"
+node dist/cli.js publish ./examples/hello --label hello
 ```
 
 Open `http://127.0.0.1:8787` for the dashboard, or the URL printed by
@@ -44,7 +46,7 @@ cd <repo>
 npm link
 ```
 
-After that, use `minisite` instead of `node src/cli.js`.
+After that, use `minisite` instead of `node dist/cli.js`.
 
 ## 3. OrbStack (recommended local setup)
 
@@ -74,13 +76,13 @@ Configure the CLI. Use the loopback API so Node does not need OrbStack’s CA:
 ```bash
 export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
-node src/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
+node dist/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
 ```
 
 Publish:
 
 ```bash
-node src/cli.js publish ./examples/hello --label hello
+node dist/cli.js publish ./examples/hello --label hello
 ```
 
 URLs:
@@ -121,8 +123,8 @@ Configure:
 ```bash
 export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
-node src/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
-node src/cli.js publish ./examples/hello
+node dist/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
+node dist/cli.js publish ./examples/hello
 ```
 
 Sites are at `http://{slug}.localhost:8787/`; the dashboard is
@@ -150,7 +152,7 @@ reload. The skill tells agents how to publish, update, preview, roll back, and
 use the local API.
 
 If `minisite` is not on PATH, run `npm link` in the repo (or use
-`node <repo>/src/cli.js`).
+`node <repo>/dist/cli.js` after `npm run build`).
 
 To share the skill, commit `SKILL.md` and `scripts/` to the shared repo or
 copy them into the skills directory. Do not put tokens in the skill.

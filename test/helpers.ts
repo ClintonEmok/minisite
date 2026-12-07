@@ -3,11 +3,22 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createApp } from "../src/server.js";
+import type { App } from "../src/server.js";
 import { collectFiles } from "../src/client.js";
+import type { CollectedFiles, UploadTarget } from "../src/client.js";
+import type { ConfigOverrides } from "../src/types.js";
 
 export const TOKEN = "test-token-0123456789";
 
-export async function startTestApp(overrides = {}) {
+export interface TestApp extends App {
+  port: number;
+  dataDir: string;
+  stop: () => Promise<void>;
+}
+
+export async function startTestApp(
+  overrides: ConfigOverrides = {},
+): Promise<TestApp> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "minisite-test-"));
   const app = createApp({
     dataDir,
@@ -20,38 +31,57 @@ export async function startTestApp(overrides = {}) {
     gcIntervalMs: 0,
     ...overrides,
   });
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     app.server.once("error", reject);
     app.server.listen(0, "127.0.0.1", () => {
       app.server.off("error", reject);
       resolve();
     });
   });
-  const port = app.server.address().port;
+  const address = app.server.address();
+  if (typeof address !== "object" || !address) {
+    throw new Error("Test server did not bind");
+  }
+  const port = address.port;
   app.config.publicPort = port;
   return {
     ...app,
     port,
     dataDir,
     async stop() {
-      await new Promise((resolve) => app.server.close(resolve));
+      await new Promise<void>((resolve) => app.server.close(() => resolve()));
       app.store.close();
       fs.rmSync(dataDir, { recursive: true, force: true });
     },
   };
 }
 
+export interface RequestOptions {
+  method?: string;
+  path?: string;
+  host?: string;
+  headers?: Record<string, string>;
+  body?: string | Buffer;
+}
+
+export interface TestResponse {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+  text: string;
+}
+
 export function request(
-  port,
+  port: number,
   {
     method = "GET",
     path: requestPath = "/",
     host = `localhost:${port}`,
     headers = {},
     body,
-  } = {},
-) {
-  return new Promise((resolve, reject) => {
+  }: RequestOptions = {},
+): Promise<TestResponse> {
+  return new Promise<TestResponse>((resolve, reject) => {
     const req = http.request(
       {
         host: "127.0.0.1",
@@ -61,11 +91,11 @@ export function request(
         headers: { host, ...headers },
       },
       (res) => {
-        const chunks = [];
+        const chunks: Buffer[] = [];
         res.on("data", (chunk) => chunks.push(chunk));
         res.on("end", () => {
           resolve({
-            status: res.statusCode,
+            status: res.statusCode ?? 0,
             headers: res.headers,
             body: Buffer.concat(chunks),
             text: Buffer.concat(chunks).toString("utf8"),
@@ -79,16 +109,33 @@ export function request(
   });
 }
 
-export async function jsonRequest(port, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  let body;
+export interface JsonResponse extends TestResponse {
+  json: any;
+}
+
+export interface JsonRequestOptions {
+  method?: string;
+  path?: string;
+  host?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  token?: string | null;
+}
+
+export async function jsonRequest(
+  port: number,
+  options: JsonRequestOptions = {},
+): Promise<JsonResponse> {
+  const headers: Record<string, string> = { ...(options.headers || {}) };
+  let body: string | undefined;
   if (options.body !== undefined) {
     headers["content-type"] = "application/json";
     body = JSON.stringify(options.body);
   }
   if (options.token) headers.authorization = `Bearer ${options.token}`;
-  const res = await request(port, { ...options, headers, body });
-  let json = null;
+  const { token: _token, ...requestOptions } = options;
+  const res = await request(port, { ...requestOptions, headers, body });
+  let json: any = null;
   try {
     json = JSON.parse(res.text);
   } catch {
@@ -97,7 +144,10 @@ export async function jsonRequest(port, options = {}) {
   return { ...res, json };
 }
 
-export function makeFiles(dir, files) {
+export function makeFiles(
+  dir: string,
+  files: Record<string, string | Buffer>,
+): void {
   fs.mkdirSync(dir, { recursive: true });
   for (const [name, content] of Object.entries(files)) {
     const full = path.join(dir, name);
@@ -106,10 +156,14 @@ export function makeFiles(dir, files) {
   }
 }
 
-export async function uploadTarget(port, target, filePath) {
+export async function uploadTarget(
+  port: number,
+  target: UploadTarget,
+  filePath: string,
+): Promise<{ status: number; text: string }> {
   const url = new URL(target.url);
   const body = fs.readFileSync(filePath);
-  return new Promise((resolve, reject) => {
+  return new Promise<{ status: number; text: string }>((resolve, reject) => {
     const req = http.request(
       {
         host: "127.0.0.1",
@@ -123,11 +177,11 @@ export async function uploadTarget(port, target, filePath) {
         },
       },
       (res) => {
-        const chunks = [];
+        const chunks: Buffer[] = [];
         res.on("data", (chunk) => chunks.push(chunk));
         res.on("end", () =>
           resolve({
-            status: res.statusCode,
+            status: res.statusCode ?? 0,
             text: Buffer.concat(chunks).toString("utf8"),
           }),
         );
@@ -138,9 +192,30 @@ export async function uploadTarget(port, target, filePath) {
   });
 }
 
+export interface PublishDirOptions {
+  token?: string | null;
+  label?: string;
+  ttlSeconds?: number;
+  spaMode?: boolean;
+  coi?: boolean;
+  viewer?: Record<string, string>;
+  displayName?: string;
+  claimToken?: string;
+  baseVersionId?: string;
+  slug?: string;
+  skipUploads?: boolean;
+}
+
+export interface PublishDirResult {
+  create: JsonResponse;
+  final?: JsonResponse;
+  uploadError?: { status: number; text: string };
+  collected: CollectedFiles;
+}
+
 export async function publishDir(
-  app,
-  dir,
+  app: TestApp,
+  dir: string,
   {
     token = TOKEN,
     label,
@@ -153,10 +228,10 @@ export async function publishDir(
     baseVersionId,
     slug,
     skipUploads = false,
-  } = {},
-) {
+  }: PublishDirOptions = {},
+): Promise<PublishDirResult> {
   const collected = await collectFiles(dir);
-  const body = {
+  const body: Record<string, any> = {
     files: collected.files.map((file) => ({
       path: file.path,
       size: file.size,
@@ -185,6 +260,7 @@ export async function publishDir(
     const fileMap = new Map(collected.files.map((file) => [file.path, file]));
     for (const target of create.json.upload.uploads) {
       const file = fileMap.get(target.path);
+      if (!file) return { create, uploadError: { status: 404, text: "missing" }, collected };
       const uploaded = await uploadTarget(app.port, target, file.abs);
       if (uploaded.status !== 200) {
         return { create, uploadError: uploaded, collected };
@@ -200,10 +276,14 @@ export async function publishDir(
   return { create, final, collected };
 }
 
-export function hostFor(slug, port) {
+export function hostFor(slug: string, port: number): string {
   return `${slug}.localhost:${port}`;
 }
 
-export function previewHostFor(versionId, slug, port) {
+export function previewHostFor(
+  versionId: string,
+  slug: string,
+  port: number,
+): string {
   return `${versionId.toLowerCase()}--${slug}.localhost:${port}`;
 }

@@ -24,6 +24,21 @@ import {
 import { startServer } from "./server.js";
 import { formatBytes } from "./util.js";
 
+type CliValues = Record<string, string | boolean | undefined>;
+type TableRow = Record<string, unknown>;
+
+function str(values: CliValues, key: string): string | undefined {
+  const value = values[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function settingsFrom(values: CliValues) {
+  return loadClientSettings({
+    baseUrl: str(values, "base-url"),
+    token: str(values, "token"),
+  });
+}
+
 const HELP = `minisite — local here.now-compatible static sites
 
 Usage:
@@ -74,14 +89,17 @@ Environment:
   MINISITE_URL, MINISITE_TOKEN, MINISITE_CONFIG_DIR
 `;
 
-function parseIntOption(value, name) {
+function parseIntOption(value: unknown, name: string): number | undefined {
   if (value === undefined) return undefined;
   const n = Number.parseInt(String(value), 10);
   if (!Number.isFinite(n)) throw new Error(`${name} must be an integer`);
   return n;
 }
 
-function printTable(rows, columns) {
+function printTable(
+  rows: TableRow[],
+  columns: Array<{ key: string; label: string }>,
+): void {
   if (!rows.length) {
     console.log("No results.");
     return;
@@ -105,15 +123,15 @@ function printTable(rows, columns) {
   }
 }
 
-async function commandInit(values) {
+async function commandInit(values: CliValues): Promise<void> {
   const settings = loadClientSettings({
-    baseUrl: values["base-url"],
-    token: values.token,
+    baseUrl: str(values, "base-url"),
+    token: str(values, "token"),
   });
   const baseUrl = values.orbstack
     ? "http://127.0.0.1:8787"
-    : values["base-url"] || settings.baseUrl;
-  const token = values.token || settings.token || generateToken();
+    : str(values, "base-url") || settings.baseUrl;
+  const token = str(values, "token") || settings.token || generateToken();
   saveClientSettings({ baseUrl, token });
   console.log(`config: ${settingsPath()}`);
   console.log(`token file: ${tokenFilePath()}`);
@@ -127,26 +145,29 @@ async function commandInit(values) {
   console.log(`token: ${token}`);
 }
 
-function publishOptions(values) {
+function publishOptions(values: CliValues) {
   return {
-    slug: values.slug,
-    label: values.label,
-    claimToken: values["claim-token"],
+    slug: str(values, "slug"),
+    label: str(values, "label"),
+    claimToken: str(values, "claim-token"),
     newSite: Boolean(values.new),
     permanent: Boolean(values.permanent),
     spa: Boolean(values.spa),
     coi: Boolean(values.coi),
     ttlSeconds: parseIntOption(values.ttl, "--ttl"),
-    title: values.title,
-    description: values.description,
-    displayName: values.name,
-    displayDescription: values.desc,
+    title: str(values, "title"),
+    description: str(values, "description"),
+    displayName: str(values, "name"),
+    displayDescription: str(values, "desc"),
     overwrite: Boolean(values.overwrite),
   };
 }
 
-async function commandPublish(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandPublish(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   if (values.anonymous) settings.token = null;
   const target = positionals[1] || ".";
   const result = await publishTarget(settings, {
@@ -161,8 +182,11 @@ async function commandPublish(values, positionals) {
   }
 }
 
-async function commandWatch(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandWatch(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   if (values.anonymous) settings.token = null;
   const target = path.resolve(positionals[1] || ".");
   const stat = fs.statSync(target);
@@ -170,7 +194,7 @@ async function commandWatch(values, positionals) {
   const options = publishOptions(values);
   let running = false;
   let pending = false;
-  let timer = null;
+  let timer: NodeJS.Timeout | null = null;
   let created = false;
 
   const publish = async () => {
@@ -216,13 +240,18 @@ async function commandWatch(values, positionals) {
     if (timer) clearTimeout(timer);
     timer = setTimeout(publish, 300);
   });
-  watcher.on("error", (error) => console.error(`watch error: ${error.message}`));
+  watcher.on("error", (error: Error) =>
+    console.error(`watch error: ${error.message}`),
+  );
   console.log(`watching ${watchDir} (Ctrl-C to stop)`);
-  await new Promise(() => {});
+  await new Promise<void>(() => {});
 }
 
-async function commandDiff(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandDiff(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const link = readLink(process.cwd());
   const slug = positionals[1] || link?.slug;
   if (!slug) throw new Error("Usage: minisite diff <slug> [path]");
@@ -243,8 +272,11 @@ async function commandDiff(values, positionals) {
   }
 }
 
-async function commandPull(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandPull(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   if (!slug) throw new Error("Usage: minisite pull <slug> [dir]");
   const dir = positionals[2] || slug;
@@ -255,11 +287,14 @@ async function commandPull(values, positionals) {
   else console.log(`pulled ${result.files} files into ${result.dir}`);
 }
 
-async function commandPrune(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandPrune(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   if (!slug) throw new Error("Usage: minisite prune <slug> [--keep N]");
-  const keep = parseIntOption(values.keep ?? "5", "--keep");
+  const keep = parseIntOption(values.keep ?? "5", "--keep") ?? 5;
   const result = await pruneSite(settings, slug, {
     keep,
     dryRun: Boolean(values["dry-run"]),
@@ -272,8 +307,8 @@ async function commandPrune(values, positionals) {
   }
 }
 
-async function commandDoctor(values) {
-  const settings = loadClientSettings(values);
+async function commandDoctor(values: CliValues): Promise<void> {
+  const settings = settingsFrom(values);
   let ok = true;
   console.log(`base url: ${settings.baseUrl}`);
   console.log(`token: ${settings.token ? "present" : "missing"}`);
@@ -307,15 +342,15 @@ async function commandDoctor(values) {
   if (!ok) process.exitCode = 1;
 }
 
-async function commandList(values) {
-  const settings = loadClientSettings(values);
-  const data = await apiRequest(settings, "/api/v1/publishes");
+async function commandList(values: CliValues): Promise<void> {
+  const settings = settingsFrom(values);
+  const data: any = await apiRequest(settings, "/api/v1/publishes");
   if (values.json) {
     console.log(JSON.stringify(data, null, 2));
     return;
   }
   printTable(
-    data.publishes.map((site) => ({
+    data.publishes.map((site: any) => ({
       slug: site.slug,
       label: site.label || "",
       status: site.status,
@@ -334,11 +369,17 @@ async function commandList(values) {
   );
 }
 
-async function commandGet(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandGet(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   if (!slug) throw new Error("Usage: minisite get <slug>");
-  const data = await apiRequest(settings, `/api/v1/publish/${encodeURIComponent(slug)}`);
+  const data: any = await apiRequest(
+    settings,
+    `/api/v1/publish/${encodeURIComponent(slug)}`,
+  );
   if (values.json) {
     console.log(JSON.stringify(data, null, 2));
     return;
@@ -352,26 +393,33 @@ async function commandGet(values, positionals) {
   console.log(`current: ${data.currentVersionId || "none"}`);
   console.log(`pending: ${data.pendingVersionId || "none"}`);
   console.log(`expires: ${data.expiresAt || "never"}`);
-  console.log(`files: ${data.manifest.length} (${formatBytes(data.manifest.reduce((sum, f) => sum + f.size, 0))})`);
+  console.log(
+    `files: ${data.manifest.length} (${formatBytes(
+      data.manifest.reduce((sum: number, f: any) => sum + f.size, 0),
+    )})`,
+  );
   if (data.displayName) console.log(`name: ${data.displayName}`);
 }
 
-async function commandOpen(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandOpen(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   if (!slug) throw new Error("Usage: minisite open <slug> [--version ID]");
-  const details = await apiRequest(
+  const details: any = await apiRequest(
     settings,
     `/api/v1/publish/${encodeURIComponent(slug)}`,
   );
   let url = details.siteUrl;
   if (values.version) {
-    const versions = await apiRequest(
+    const versions: any = await apiRequest(
       settings,
       `/api/v1/publish/${encodeURIComponent(slug)}/versions`,
     );
     const version = versions.versions.find(
-      (entry) => entry.versionId === values.version,
+      (entry: any) => entry.versionId === values.version,
     );
     if (!version) throw new Error(`Version not found: ${values.version}`);
     url = version.previewUrl;
@@ -380,11 +428,14 @@ async function commandOpen(values, positionals) {
   openUrl(url);
 }
 
-async function commandVersions(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandVersions(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   if (!slug) throw new Error("Usage: minisite versions <slug>");
-  const data = await apiRequest(
+  const data: any = await apiRequest(
     settings,
     `/api/v1/publish/${encodeURIComponent(slug)}/versions`,
   );
@@ -393,7 +444,7 @@ async function commandVersions(values, positionals) {
     return;
   }
   printTable(
-    data.versions.map((version) => ({
+    data.versions.map((version: any) => ({
       version: version.versionId,
       created: version.createdAt,
       files: version.fileCount,
@@ -412,8 +463,11 @@ async function commandVersions(values, positionals) {
   );
 }
 
-async function commandRollback(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandRollback(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   const versionId = positionals[2] || values.version;
   if (!slug || !versionId) {
@@ -430,8 +484,11 @@ async function commandRollback(values, positionals) {
   else console.log(`restored ${data.slug} to ${data.currentVersionId}`);
 }
 
-async function commandRm(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandRm(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   if (!slug) throw new Error("Usage: minisite rm <slug>");
   await apiRequest(settings, `/api/v1/publish/${encodeURIComponent(slug)}`, {
@@ -440,14 +497,18 @@ async function commandRm(values, positionals) {
   console.log(`deleted ${slug}`);
 }
 
-async function commandClaim(values, positionals) {
-  const settings = loadClientSettings(values);
-  const target = positionals[1] || values.slug;
+async function commandClaim(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
+  const target = positionals[1] || str(values, "slug");
   if (!target) throw new Error("Usage: minisite claim <slug|url> --claim-token TOKEN");
-  const claimToken = values["claim-token"];
+  const claimToken = str(values, "claim-token");
   if (!claimToken) throw new Error("--claim-token is required");
   const slug = slugFromTarget(target);
-  const data = await apiRequest(
+  if (!slug) throw new Error("Could not determine slug");
+  const data: any = await apiRequest(
     settings,
     `/api/v1/publish/${encodeURIComponent(slug)}/claim`,
     { method: "POST", body: { claimToken } },
@@ -456,15 +517,18 @@ async function commandClaim(values, positionals) {
   else console.log(`claimed ${data.slug}: ${data.siteUrl}`);
 }
 
-async function commandPassword(values, positionals) {
-  const settings = loadClientSettings(values);
+async function commandPassword(
+  values: CliValues,
+  positionals: string[],
+): Promise<void> {
+  const settings = settingsFrom(values);
   const slug = positionals[1];
   if (!slug) throw new Error("Usage: minisite password <slug> <password> | --clear");
   const password = values.clear ? null : positionals[2];
   if (password === undefined) {
     throw new Error("Provide a password or pass --clear");
   }
-  const data = await apiRequest(
+  const data: any = await apiRequest(
     settings,
     `/api/v1/publish/${encodeURIComponent(slug)}/metadata`,
     { method: "PATCH", body: { password } },
@@ -479,35 +543,35 @@ async function commandPassword(values, positionals) {
   }
 }
 
-async function commandGc(values) {
-  const settings = loadClientSettings(values);
-  const data = await apiRequest(settings, "/api/v1/gc", {
+async function commandGc(values: CliValues): Promise<void> {
+  const settings = settingsFrom(values);
+  const data: any = await apiRequest(settings, "/api/v1/gc", {
     method: "POST",
     body: { force: Boolean(values.force) },
   });
   console.log(JSON.stringify(data, null, 2));
 }
 
-async function commandHealth(values) {
-  const settings = loadClientSettings(values);
-  const data = await apiRequest(settings, "/healthz");
+async function commandHealth(values: CliValues): Promise<void> {
+  const settings = settingsFrom(values);
+  const data: any = await apiRequest(settings, "/healthz");
   console.log(JSON.stringify(data, null, 2));
 }
 
-async function commandToken(values) {
-  const settings = loadClientSettings(values);
+async function commandToken(values: CliValues): Promise<void> {
+  const settings = settingsFrom(values);
   if (!settings.token) throw new Error("No token configured. Run: minisite init");
   console.log(settings.token);
 }
 
-async function commandServe(values) {
+async function commandServe(values: CliValues): Promise<void> {
   const app = await startServer({
     port: parseIntOption(values.port, "--port"),
-    host: values.host,
-    dataDir: values["data-dir"],
-    publicBaseDomain: values["base-domain"],
-    publicScheme: values.scheme,
-    publicPort: values["public-port"],
+    host: str(values, "host"),
+    dataDir: str(values, "data-dir"),
+    publicBaseDomain: str(values, "base-domain"),
+    publicScheme: str(values, "scheme"),
+    publicPort: str(values, "public-port"),
   });
   const shutdown = async () => {
     await app.close();
@@ -554,7 +618,7 @@ async function main() {
       "public-port": { type: "string" },
     },
   });
-  const values = parsed.values;
+  const values = parsed.values as CliValues;
   const positionals = parsed.positionals;
   const command = positionals[0] || (values.help ? "help" : "help");
 

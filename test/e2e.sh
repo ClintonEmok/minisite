@@ -24,10 +24,12 @@ trap cleanup EXIT
 
 cd "$ROOT"
 
+npm run build >/dev/null
+
 echo "== starting daemon on 127.0.0.1:$PORT =="
 DATA_DIR="$DATA" MINISITE_TOKEN="$TOKEN" TOKEN="$TOKEN" PORT="$PORT" \
   PUBLIC_BASE_DOMAIN=localhost PUBLIC_PORT="$PORT" PUBLIC_SCHEME=http \
-  node src/server.js >"$DATA/server.log" 2>&1 &
+  node dist/server.js >"$DATA/server.log" 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 60); do
@@ -46,7 +48,7 @@ mkdir -p "$SITE/assets"
 printf 'console.log("e2e");\n' >"$SITE/assets/app.js"
 
 echo "== cli publish =="
-node src/cli.js publish "$SITE" --label e2e --json >"$DATA/publish.json"
+node dist/cli.js publish "$SITE" --label e2e --json >"$DATA/publish.json"
 SLUG="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(v.slug)' "$DATA/publish.json")"
 URL="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(v.siteUrl)' "$DATA/publish.json")"
 VERSION1="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(v.versionId)' "$DATA/publish.json")"
@@ -67,19 +69,19 @@ echo "preview host ok"
 
 echo "== republish =="
 printf '\n<!-- second -->\n' >>"$SITE/index.html"
-node src/cli.js publish "$SITE" --json >"$DATA/publish2.json"
+node dist/cli.js publish "$SITE" --json >"$DATA/publish2.json"
 VERSION2="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(v.versionId)' "$DATA/publish2.json")"
 [[ "$VERSION2" != "$VERSION1" ]]
 BODY2="$(curl -fsS -H "Host: $SLUG.localhost:$PORT" "http://127.0.0.1:$PORT/")"
 [[ "$BODY2" == *"second"* ]]
 echo "update ok"
 
-node src/cli.js versions "$SLUG" --json >"$DATA/versions.json"
+node dist/cli.js versions "$SLUG" --json >"$DATA/versions.json"
 COUNT="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(v.versions.length))' "$DATA/versions.json")"
 [[ "$COUNT" == "2" ]]
 echo "versions ok"
 
-node src/cli.js rollback "$SLUG" "$VERSION1" >/dev/null
+node dist/cli.js rollback "$SLUG" "$VERSION1" >/dev/null
 ROLLED="$(curl -fsS -H "Host: $SLUG.localhost:$PORT" "http://127.0.0.1:$PORT/")"
 [[ "$ROLLED" == *"hello from minisite"* ]]
 [[ "$ROLLED" != *"second"* ]]
@@ -87,11 +89,11 @@ echo "rollback ok"
 
 echo "== anonymous + claim =="
 cp examples/hello/index.html "$ANON/index.html"
-MINISITE_CONFIG_DIR="$ANON_CONFIG" MINISITE_TOKEN="" node src/cli.js publish "$ANON" --json >"$DATA/anon.json"
+MINISITE_CONFIG_DIR="$ANON_CONFIG" MINISITE_TOKEN="" node dist/cli.js publish "$ANON" --json >"$DATA/anon.json"
 ANON_SLUG="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(v.slug)' "$DATA/anon.json")"
 CLAIM_TOKEN="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(v.claimToken||"")' "$DATA/anon.json")"
 [[ -n "$CLAIM_TOKEN" ]]
-node src/cli.js claim "$ANON_SLUG" --claim-token "$CLAIM_TOKEN" >/dev/null
+node dist/cli.js claim "$ANON_SLUG" --claim-token "$CLAIM_TOKEN" >/dev/null
 echo "claim ok"
 
 if command -v jq >/dev/null 2>&1 && command -v file >/dev/null 2>&1; then

@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+npm run build >/dev/null
+
 IMAGE="minisite:e2e"
 NAME="minisite-e2e"
 VOLUME="minisite-e2e-data"
@@ -42,7 +44,7 @@ curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null
 cp examples/hello/index.html "$SITE/index.html"
 export MINISITE_URL="http://localhost:$PORT"
 export MINISITE_TOKEN="$TOKEN"
-OUTPUT="$(node src/cli.js publish "$SITE" --json)"
+OUTPUT="$(node dist/cli.js publish "$SITE" --json)"
 SLUG="$(node -e 'const v=JSON.parse(process.argv[1]);process.stdout.write(v.slug)' "$OUTPUT")"
 curl -fsS -H "Host: $SLUG.localhost:$PORT" "http://127.0.0.1:$PORT/" | grep -q "hello from minisite"
 

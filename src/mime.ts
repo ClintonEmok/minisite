@@ -1,4 +1,4 @@
-const TYPES = {
+const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
   htm: "text/html; charset=utf-8",
   css: "text/css; charset=utf-8",
@@ -44,13 +44,13 @@ const TYPES = {
   webmanifest: "application/manifest+json",
 };
 
-export function extensionOf(filePath) {
+export function extensionOf(filePath: string): string {
   const base = filePath.split("/").pop() || "";
   const idx = base.lastIndexOf(".");
   return idx <= 0 ? "" : base.slice(idx + 1).toLowerCase();
 }
 
-export function guessContentType(filePath, provided) {
+export function guessContentType(filePath: string, provided?: string | null): string {
   const ext = extensionOf(filePath);
   if (ext && TYPES[ext]) return TYPES[ext];
   if (typeof provided === "string" && provided.trim()) {
@@ -69,30 +69,30 @@ export function guessContentType(filePath, provided) {
   return "application/octet-stream";
 }
 
-export function isHtmlType(type) {
+export function isHtmlType(type: string): boolean {
   return /^text\/html\b/i.test(type);
 }
 
-export function isTextType(type) {
+export function isTextType(type: string): boolean {
   return (
     /^text\//i.test(type) ||
     /^application\/(json|xml|javascript|wasm)\b/i.test(type)
   );
 }
 
-export function isImageType(type) {
+export function isImageType(type: string): boolean {
   return /^image\//i.test(type);
 }
 
-export function isVideoType(type) {
+export function isVideoType(type: string): boolean {
   return /^video\//i.test(type);
 }
 
-export function isAudioType(type) {
+export function isAudioType(type: string): boolean {
   return /^audio\//i.test(type);
 }
 
-export function isPdfType(type) {
+export function isPdfType(type: string): boolean {
   return /^application\/pdf\b/i.test(type);
 }
 
@@ -106,7 +106,7 @@ const PRECOMPRESSIBLE = new Set([
   ".symbols.json",
 ]);
 
-export function isPrecompressible(filePath) {
+export function isPrecompressible(filePath: string): boolean {
   for (const ext of PRECOMPRESSIBLE) {
     if (filePath.endsWith(ext)) return true;
   }

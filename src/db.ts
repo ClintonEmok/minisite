@@ -1,6 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type {
+  BlobRow,
+  ClaimRow,
+  NewSite,
+  NewUpload,
+  NewVersion,
+  SiteRow,
+  UploadRow,
+  VersionFileInput,
+  VersionFileRow,
+  VersionRow,
+} from "./types.js";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -134,19 +146,36 @@ const SITE_FIELDS = new Set([
   "claimed_at",
 ]);
 
-function ensureColumn(db, table, column, definition) {
-  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+function ensureColumn(
+  db: DatabaseSync,
+  table: string,
+  column: string,
+  definition: string,
+): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+    name: string;
+  }>;
   if (!columns.some((entry) => entry.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
 
 export class Store {
-  constructor(db) {
+  db: DatabaseSync;
+
+  constructor(db: DatabaseSync) {
     this.db = db;
   }
 
-  static open(dataDir) {
+  private row<T>(sql: string, ...params: any[]): T | undefined {
+    return this.db.prepare(sql).get(...params) as T | undefined;
+  }
+
+  private rows<T>(sql: string, ...params: any[]): T[] {
+    return this.db.prepare(sql).all(...params) as T[];
+  }
+
+  static open(dataDir: string): Store {
     fs.mkdirSync(dataDir, { recursive: true });
     const db = new DatabaseSync(path.join(dataDir, "here.db"));
     db.exec(SCHEMA);
@@ -160,7 +189,7 @@ export class Store {
     this.db.close();
   }
 
-  transaction(fn) {
+  transaction<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = fn();
@@ -176,12 +205,14 @@ export class Store {
     }
   }
 
-  meta(key) {
-    return this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key)
-      ?.value;
+  meta(key: string): string | undefined {
+    return this.row<{ value: string }>(
+      "SELECT value FROM meta WHERE key = ?",
+      key,
+    )?.value;
   }
 
-  setMeta(key, value) {
+  setMeta(key: string, value: string): void {
     this.db
       .prepare(
         "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -189,21 +220,19 @@ export class Store {
       .run(key, String(value));
   }
 
-  site(slug) {
-    return this.db.prepare("SELECT * FROM sites WHERE slug = ?").get(slug);
+  site(slug: string): SiteRow | undefined {
+    return this.row<SiteRow>("SELECT * FROM sites WHERE slug = ?", slug);
   }
 
-  siteByLabel(label) {
-    return this.db.prepare("SELECT * FROM sites WHERE label = ?").get(label);
+  siteByLabel(label: string): SiteRow | undefined {
+    return this.row<SiteRow>("SELECT * FROM sites WHERE label = ?", label);
   }
 
-  sites() {
-    return this.db
-      .prepare("SELECT * FROM sites ORDER BY updated_at DESC")
-      .all();
+  sites(): SiteRow[] {
+    return this.rows<SiteRow>("SELECT * FROM sites ORDER BY updated_at DESC");
   }
 
-  insertSite(site) {
+  insertSite(site: NewSite): SiteRow {
     this.db
       .prepare(
         `INSERT INTO sites
@@ -225,10 +254,10 @@ export class Store {
         site.created_at,
         site.updated_at,
       );
-    return this.site(site.slug);
+    return this.site(site.slug)!;
   }
 
-  updateSite(slug, fields) {
+  updateSite(slug: string, fields: Partial<SiteRow>): SiteRow | undefined {
     const keys = Object.keys(fields).filter((key) => SITE_FIELDS.has(key));
     if (!keys.length) return this.site(slug);
     const assignments = keys.map((key) => `${key} = ?`).join(", ");
@@ -236,15 +265,15 @@ export class Store {
       .prepare(
         `UPDATE sites SET ${assignments}, updated_at = ? WHERE slug = ?`,
       )
-      .run(...keys.map((key) => fields[key]), Date.now(), slug);
+      .run(...keys.map((key) => (fields as any)[key]), Date.now(), slug);
     return this.site(slug);
   }
 
-  deleteSite(slug) {
+  deleteSite(slug: string): void {
     this.db.prepare("DELETE FROM sites WHERE slug = ?").run(slug);
   }
 
-  insertVersion(version) {
+  insertVersion(version: NewVersion): VersionRow {
     this.db
       .prepare(
         `INSERT INTO versions
@@ -273,27 +302,28 @@ export class Store {
         version.base_version_id ?? null,
         version.status ?? "pending",
       );
-    return this.version(version.id);
+    return this.version(version.id)!;
   }
 
-  version(id) {
-    return this.db.prepare("SELECT * FROM versions WHERE id = ?").get(id);
+  version(id: string): VersionRow | undefined {
+    return this.row<VersionRow>("SELECT * FROM versions WHERE id = ?", id);
   }
 
-  versionsFor(site) {
-    return this.db
-      .prepare("SELECT * FROM versions WHERE site = ? ORDER BY seq DESC")
-      .all(site);
+  versionsFor(site: string): VersionRow[] {
+    return this.rows<VersionRow>(
+      "SELECT * FROM versions WHERE site = ? ORDER BY seq DESC",
+      site,
+    );
   }
 
-  nextSeq(site) {
+  nextSeq(site: string): number {
     const row = this.db
       .prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM versions WHERE site = ?")
       .get(site);
     return Number(row?.seq ?? 1);
   }
 
-  updateVersion(id, fields) {
+  updateVersion(id: string, fields: Partial<VersionRow>): void {
     const allowed = new Set([
       "finalized_at",
       "manifest_digest",
@@ -311,30 +341,29 @@ export class Store {
     const assignments = keys.map((key) => `${key} = ?`).join(", ");
     this.db
       .prepare(`UPDATE versions SET ${assignments} WHERE id = ?`)
-      .run(...keys.map((key) => fields[key]), id);
+      .run(...keys.map((key) => (fields as any)[key]), id);
   }
 
-  deleteVersion(id) {
+  deleteVersion(id: string): void {
     this.db.prepare("DELETE FROM versions WHERE id = ?").run(id);
   }
 
-  filesFor(versionId) {
-    return this.db
-      .prepare(
-        "SELECT path, hash, size, content_type FROM version_files WHERE version_id = ? ORDER BY path",
-      )
-      .all(versionId);
+  filesFor(versionId: string): VersionFileRow[] {
+    return this.rows<VersionFileRow>(
+      "SELECT path, hash, size, content_type FROM version_files WHERE version_id = ? ORDER BY path",
+      versionId,
+    );
   }
 
-  file(versionId, filePath) {
-    return this.db
-      .prepare(
-        "SELECT path, hash, size, content_type FROM version_files WHERE version_id = ? AND path = ?",
-      )
-      .get(versionId, filePath);
+  file(versionId: string, filePath: string): VersionFileRow | undefined {
+    return this.row<VersionFileRow>(
+      "SELECT path, hash, size, content_type FROM version_files WHERE version_id = ? AND path = ?",
+      versionId,
+      filePath,
+    );
   }
 
-  fileCount(versionId) {
+  fileCount(versionId: string): number {
     return Number(
       this.db
         .prepare("SELECT COUNT(*) AS count FROM version_files WHERE version_id = ?")
@@ -342,7 +371,7 @@ export class Store {
     );
   }
 
-  hasWasm(versionId) {
+  hasWasm(versionId: string): boolean {
     return Boolean(
       this.db
         .prepare(
@@ -352,15 +381,14 @@ export class Store {
     );
   }
 
-  firstSubdirectoryIndex(versionId) {
-    return this.db
-      .prepare(
-        "SELECT path FROM version_files WHERE version_id = ? AND path LIKE '%/index.html' AND path NOT LIKE '.herenow/%' ORDER BY path LIMIT 1",
-      )
-      .get(versionId)?.path;
+  firstSubdirectoryIndex(versionId: string): string | undefined {
+    return this.row<{ path: string }>(
+      "SELECT path FROM version_files WHERE version_id = ? AND path LIKE '%/index.html' AND path NOT LIKE '.herenow/%' ORDER BY path LIMIT 1",
+      versionId,
+    )?.path;
   }
 
-  hasPrefix(versionId, prefix) {
+  hasPrefix(versionId: string, prefix: string): boolean {
     return Boolean(
       this.db
         .prepare(
@@ -370,7 +398,7 @@ export class Store {
     );
   }
 
-  insertUpload(upload) {
+  insertUpload(upload: NewUpload): UploadRow {
     this.db
       .prepare(
         `INSERT INTO uploads
@@ -390,20 +418,26 @@ export class Store {
         upload.bytes ?? null,
         upload.actual_hash ?? null,
       );
-    return this.upload(upload.id);
+    return this.upload(upload.id)!;
   }
 
-  upload(id) {
-    return this.db.prepare("SELECT * FROM uploads WHERE id = ?").get(id);
+  upload(id: string): UploadRow | undefined {
+    return this.row<UploadRow>("SELECT * FROM uploads WHERE id = ?", id);
   }
 
-  uploadsFor(versionId) {
-    return this.db
-      .prepare("SELECT * FROM uploads WHERE version_id = ? ORDER BY path")
-      .all(versionId);
+  uploadsFor(versionId: string): UploadRow[] {
+    return this.rows<UploadRow>(
+      "SELECT * FROM uploads WHERE version_id = ? ORDER BY path",
+      versionId,
+    );
   }
 
-  markUploadReceived(id, hash, size, receivedAt = Date.now()) {
+  markUploadReceived(
+    id: string,
+    hash: string,
+    size: number,
+    receivedAt = Date.now(),
+  ): void {
     this.db
       .prepare(
         "UPDATE uploads SET received_at = ?, actual_hash = ?, bytes = ? WHERE id = ?",
@@ -411,7 +445,7 @@ export class Store {
       .run(receivedAt, hash, size, id);
   }
 
-  clearUploadReceived(id) {
+  clearUploadReceived(id: string): void {
     this.db
       .prepare(
         "UPDATE uploads SET received_at = NULL, actual_hash = NULL, bytes = NULL WHERE id = ?",
@@ -419,20 +453,26 @@ export class Store {
       .run(id);
   }
 
-  deleteUploadsFor(versionId) {
+  deleteUploadsFor(versionId: string): void {
     this.db.prepare("DELETE FROM uploads WHERE version_id = ?").run(versionId);
   }
 
-  insertVersionFile(versionId, file) {
+  insertVersionFile(versionId: string, file: VersionFileInput): void {
     this.db
       .prepare(
         `INSERT INTO version_files (version_id, path, hash, size, content_type)
          VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(versionId, file.path, file.hash, file.size, file.contentType);
+      .run(
+        versionId,
+        file.path,
+        file.hash,
+        file.size,
+        file.content_type ?? file.contentType ?? "application/octet-stream",
+      );
   }
 
-  insertBlob(hash, size, createdAt = Date.now()) {
+  insertBlob(hash: string, size: number, createdAt = Date.now()): BlobRow | undefined {
     this.db
       .prepare(
         "INSERT OR IGNORE INTO blobs (hash, size, created_at) VALUES (?, ?, ?)",
@@ -441,18 +481,23 @@ export class Store {
     return this.blob(hash);
   }
 
-  blob(hash) {
-    return this.db.prepare("SELECT * FROM blobs WHERE hash = ?").get(hash);
+  blob(hash: string): BlobRow | undefined {
+    return this.row<BlobRow>("SELECT * FROM blobs WHERE hash = ?", hash);
   }
 
-  diskUsage() {
+  diskUsage(): number {
     return Number(
       this.db.prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM blobs").get()
         ?.bytes ?? 0,
     );
   }
 
-  insertClaim(tokenHash, site, expiresAt, createdAt = Date.now()) {
+  insertClaim(
+    tokenHash: string,
+    site: string,
+    expiresAt: number,
+    createdAt = Date.now(),
+  ): void {
     this.db
       .prepare(
         "INSERT INTO claims (token_hash, site, created_at, expires_at) VALUES (?, ?, ?, ?)",
@@ -460,27 +505,28 @@ export class Store {
       .run(tokenHash, site, createdAt, expiresAt);
   }
 
-  claimByHash(tokenHash) {
-    return this.db
-      .prepare("SELECT * FROM claims WHERE token_hash = ?")
-      .get(tokenHash);
+  claimByHash(tokenHash: string): ClaimRow | undefined {
+    return this.row<ClaimRow>(
+      "SELECT * FROM claims WHERE token_hash = ?",
+      tokenHash,
+    );
   }
 
-  claimsForSite(site) {
-    return this.db.prepare("SELECT * FROM claims WHERE site = ?").all(site);
+  claimsForSite(site: string): ClaimRow[] {
+    return this.rows<ClaimRow>("SELECT * FROM claims WHERE site = ?", site);
   }
 
-  deleteClaimsForSite(site) {
+  deleteClaimsForSite(site: string): void {
     this.db.prepare("DELETE FROM claims WHERE site = ?").run(site);
   }
 
-  deleteExpiredClaims(now = Date.now()) {
-    return this.db
-      .prepare("DELETE FROM claims WHERE expires_at < ?")
-      .run(now).changes;
+  deleteExpiredClaims(now = Date.now()): number {
+    return Number(
+      this.db.prepare("DELETE FROM claims WHERE expires_at < ?").run(now).changes,
+    );
   }
 
-  tombstone(slug, at = Date.now()) {
+  tombstone(slug: string, at = Date.now()): void {
     this.db
       .prepare(
         "INSERT OR REPLACE INTO tombstones (slug, deleted_at) VALUES (?, ?)",
@@ -488,7 +534,7 @@ export class Store {
       .run(slug, at);
   }
 
-  isSlugTaken(slug) {
+  isSlugTaken(slug: string): boolean {
     if (this.db.prepare("SELECT 1 AS x FROM sites WHERE slug = ?").get(slug))
       return true;
     if (this.db.prepare("SELECT 1 AS x FROM sites WHERE label = ?").get(slug))
@@ -500,39 +546,47 @@ export class Store {
     return false;
   }
 
-  isLabelTaken(label, exceptSlug = null) {
-    const row = this.db
-      .prepare("SELECT slug FROM sites WHERE label = ?")
-      .get(label);
+  isLabelTaken(label: string, exceptSlug: string | null = null): boolean {
+    const row = this.row<{ slug: string }>(
+      "SELECT slug FROM sites WHERE label = ?",
+      label,
+    );
     if (row && row.slug !== exceptSlug) return true;
-    const asSlug = this.db
-      .prepare("SELECT slug FROM sites WHERE slug = ?")
-      .get(label);
+    const asSlug = this.row<{ slug: string }>(
+      "SELECT slug FROM sites WHERE slug = ?",
+      label,
+    );
     if (asSlug && asSlug.slug !== exceptSlug) return true;
     return false;
   }
 
-  addPublishEvent(site, at = Date.now()) {
+  addPublishEvent(site: string, at = Date.now()): void {
     this.db
       .prepare("INSERT INTO publish_events (site, at) VALUES (?, ?)")
       .run(site, at);
   }
 
-  publishEventsSince(site, since) {
-    return this.db
-      .prepare(
-        "SELECT at FROM publish_events WHERE site = ? AND at >= ? ORDER BY at ASC",
-      )
-      .all(site, since);
+  publishEventsSince(site: string, since: number): Array<{ at: number }> {
+    return this.rows<{ at: number }>(
+      "SELECT at FROM publish_events WHERE site = ? AND at >= ? ORDER BY at ASC",
+      site,
+      since,
+    );
   }
 
-  prunePublishEvents(before) {
-    return this.db
-      .prepare("DELETE FROM publish_events WHERE at < ?")
-      .run(before).changes;
+  prunePublishEvents(before: number): number {
+    return Number(
+      this.db.prepare("DELETE FROM publish_events WHERE at < ?").run(before)
+        .changes,
+    );
   }
 
-  addActivity(site, type, meta = null, at = Date.now()) {
+  addActivity(
+    site: string,
+    type: string,
+    meta: unknown = null,
+    at = Date.now(),
+  ): void {
     this.db
       .prepare(
         "INSERT INTO activity (site, type, at, meta) VALUES (?, ?, ?, ?)",
@@ -540,11 +594,11 @@ export class Store {
       .run(site, type, at, meta == null ? null : JSON.stringify(meta));
   }
 
-  addLabelIsFree(label) {
+  addLabelIsFree(label: string): boolean {
     return !this.isLabelTaken(label);
   }
 }
 
-export function openStore(dataDir) {
+export function openStore(dataDir: string): Store {
   return Store.open(dataDir);
 }

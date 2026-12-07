@@ -1,11 +1,14 @@
 import crypto from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { escapeHtml, hmac, timingSafeEqual } from "./util.js";
 import { requestOrigin } from "./urls.js";
+import type { Store } from "./db.js";
+import type { Config, SiteRow } from "./types.js";
 
 export const AUTH_COOKIE = "minisite_auth";
 const MAX_FORM = 10 * 1024;
 
-export function hashPassword(password) {
+export function hashPassword(password: string): { hash: string; salt: string } {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto
     .scryptSync(String(password), Buffer.from(salt, "hex"), 64)
@@ -13,7 +16,7 @@ export function hashPassword(password) {
   return { hash, salt };
 }
 
-export function verifyPassword(password, site) {
+export function verifyPassword(password: string, site: SiteRow): boolean {
   if (!site.password_hash || !site.password_salt) return false;
   const expected = Buffer.from(site.password_hash, "hex");
   const actual = crypto.scryptSync(
@@ -27,23 +30,23 @@ export function verifyPassword(password, site) {
   );
 }
 
-export function isPasswordProtected(site) {
+export function isPasswordProtected(site: SiteRow): boolean {
   return site.access_mode === "password" && Boolean(site.password_hash);
 }
 
-function cookieSecret(store) {
-  return store.meta("cookie_secret");
+function cookieSecret(store: Store): string {
+  return store.meta("cookie_secret") || "";
 }
 
-function cookieSignature(store, site, expires) {
+function cookieSignature(store: Store, site: SiteRow, expires: number | string): string {
   return hmac(
     cookieSecret(store),
     `${site.slug}.${expires}.${site.password_hash}`,
   );
 }
 
-function parseCookies(header) {
-  const out = {};
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
   for (const part of String(header || "").split(";")) {
     const index = part.indexOf("=");
     if (index === -1) continue;
@@ -54,7 +57,7 @@ function parseCookies(header) {
   return out;
 }
 
-export function isAuthorized(req, store, site) {
+export function isAuthorized(req: IncomingMessage, store: Store, site: SiteRow): boolean {
   if (!isPasswordProtected(site)) return true;
   const raw = parseCookies(req.headers.cookie)[AUTH_COOKIE];
   if (!raw) return false;
@@ -66,7 +69,7 @@ export function isAuthorized(req, store, site) {
   return timingSafeEqual(signature, cookieSignature(store, site, expires));
 }
 
-function safeNext(value) {
+function safeNext(value: unknown): string {
   const next = String(value || "/");
   if (
     !next.startsWith("/") ||
@@ -79,7 +82,7 @@ function safeNext(value) {
   return next;
 }
 
-export function passwordPage(site, next = "/", error = null) {
+export function passwordPage(site: SiteRow, next = "/", error: string | null = null): string {
   const title = site.label || site.slug;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -112,7 +115,7 @@ ${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}
 </body></html>`;
 }
 
-async function readForm(req) {
+async function readForm(req: IncomingMessage): Promise<URLSearchParams | null> {
   const declared = Number(req.headers["content-length"] || 0);
   if (declared > MAX_FORM) return null;
   let size = 0;
@@ -125,7 +128,13 @@ async function readForm(req) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
-export async function handleUnlock(req, res, config, store, site) {
+export async function handleUnlock(
+  req: IncomingMessage,
+  res: ServerResponse,
+  config: Config,
+  store: Store,
+  site: SiteRow,
+): Promise<void> {
   if (!isPasswordProtected(site)) {
     res.writeHead(404, { "Cache-Control": "no-store" });
     res.end("Not found");

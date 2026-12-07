@@ -18,6 +18,24 @@ import {
 import { generateSlug, normalizeLabel } from "./slugs.js";
 import { guessContentType } from "./mime.js";
 import { hashPassword, isPasswordProtected } from "./access.js";
+import type { Store } from "./db.js";
+import type {
+  Config,
+  FinalizedManifestFile,
+  GcResult,
+  ManifestFile,
+  Ownership,
+  PublishStatus,
+  SiteRow,
+  TtlAction,
+  UploadRow,
+  VersionRow,
+  Viewer,
+} from "./types.js";
+
+type JsonBody = Record<string, any>;
+type SiteWithConfig = SiteRow & { _config: Config };
+type RequestAuth = "api_key" | "claim_token" | "none";
 import {
   claimUrl,
   controlUrl,
@@ -29,15 +47,23 @@ import {
 const CLAIM_WARNING =
   "IMPORTANT: Save the claimToken and claimUrl. They are returned only once and cannot be recovered. Share the claimUrl with the user as a clickable link, copied byte-for-byte. A modified claim link will not work.";
 
-function has(obj, key) {
+function has(obj: JsonBody, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function bad(message, code = "invalid_request", details = null) {
+function bad(
+  message: string,
+  code = "invalid_request",
+  details: unknown = null,
+): never {
   throw new HttpError(400, code, message, details);
 }
 
-function validateFiles(input, config, ownership) {
+function validateFiles(
+  input: unknown,
+  config: Config,
+  ownership: Ownership,
+): { files: ManifestFile[]; totalBytes: number } {
   if (!Array.isArray(input) || input.length === 0) {
     bad("files must be a non-empty array");
   }
@@ -53,9 +79,9 @@ function validateFiles(input, config, ownership) {
     ownership === "anonymous"
       ? config.maxFileBytesAnon
       : config.maxFileBytesAuth;
-  const seen = new Set();
+  const seen = new Set<string>();
   let total = 0;
-  const files = [];
+  const files: ManifestFile[] = [];
   for (const raw of input) {
     if (!raw || typeof raw !== "object") bad("Each file must be an object");
     const path = safeRelativePath(raw.path);
@@ -95,39 +121,53 @@ function validateFiles(input, config, ownership) {
   return { files, totalBytes: total };
 }
 
-function mergeViewer(current, input) {
+function mergeViewer(
+  current: Viewer | null | undefined,
+  input: unknown,
+): Viewer | null {
   if (input === undefined) return current ?? null;
   if (input === null) return null;
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     bad("viewer must be an object or null");
   }
-  const next = { ...(current || {}) };
-  for (const [key, max] of [
+  const next: Viewer = { ...(current || {}) };
+  const fields: Array<[keyof Viewer, number]> = [
     ["title", 200],
     ["description", 2000],
     ["ogImagePath", 1024],
-  ]) {
-    if (!has(input, key)) continue;
-    if (input[key] === null) {
+  ];
+  for (const [key, max] of fields) {
+    if (!has(input as JsonBody, key)) continue;
+    const value = (input as JsonBody)[key];
+    if (value === null) {
       delete next[key];
       continue;
     }
-    if (typeof input[key] !== "string" || !input[key].length || input[key].length > max) {
+    if (typeof value !== "string" || !value.length || value.length > max) {
       bad(`Invalid viewer.${key}`);
     }
-    next[key] = input[key];
+    next[key] = value;
   }
   return Object.keys(next).length ? next : null;
 }
 
-function booleanSetting(input, key, fallback) {
+function booleanSetting(
+  input: JsonBody,
+  key: string,
+  fallback: boolean,
+): boolean {
   if (!has(input, key)) return fallback;
   if (input[key] === null) return false;
   if (typeof input[key] !== "boolean") bad(`${key} must be a boolean`);
   return input[key];
 }
 
-function ttlIntent(body, creating, ownership, config) {
+function ttlIntent(
+  body: JsonBody,
+  creating: boolean,
+  ownership: Ownership,
+  config: Config,
+): { action: TtlAction; seconds: number | null } {
   if (!has(body, "ttlSeconds")) {
     if (creating) {
       if (ownership !== "personal") {
@@ -148,7 +188,11 @@ function ttlIntent(body, creating, ownership, config) {
   return { action: "set", seconds: value };
 }
 
-function labelInput(body, store, slug = null) {
+function labelInput(
+  body: JsonBody,
+  store: Store,
+  slug: string | null = null,
+): { changed: boolean; label: string | null } {
   if (!has(body, "label")) return { changed: false, label: null };
   if (body.label === null) return { changed: true, label: null };
   const label = normalizeLabel(body.label);
@@ -167,32 +211,32 @@ function labelInput(body, store, slug = null) {
   return { changed: true, label };
 }
 
-function displayInput(body) {
-  const fields = {};
-  for (const [key, max] of [
-    ["displayName", 80],
-    ["displayDescription", 280],
-  ]) {
+function displayInput(body: JsonBody): Partial<SiteRow> {
+  const fields: Partial<Pick<SiteRow, "display_name" | "display_description">> = {};
+  const definitions: Array<[
+    string,
+    "display_name" | "display_description",
+    number,
+  ]> = [
+    ["displayName", "display_name", 80],
+    ["displayDescription", "display_description", 280],
+  ];
+  for (const [key, column, max] of definitions) {
     if (!has(body, key)) continue;
-    if (body[key] === null) {
-      fields[key === "displayName" ? "display_name" : "display_description"] =
-        null;
+    const value = body[key];
+    if (value === null) {
+      fields[column] = null;
       continue;
     }
-    if (
-      typeof body[key] !== "string" ||
-      !body[key].length ||
-      body[key].length > max
-    ) {
+    if (typeof value !== "string" || !value.length || value.length > max) {
       bad(`Invalid ${key}`);
     }
-    fields[key === "displayName" ? "display_name" : "display_description"] =
-      body[key];
+    fields[column] = value;
   }
   return fields;
 }
 
-function pendingExpiry(site, version) {
+function pendingExpiry(site: SiteRow, version: VersionRow): number | null {
   if (site.ownership === "anonymous") return site.expires_at;
   if (version.ttl_action === "clear") return null;
   if (version.ttl_action === "set") {
@@ -203,7 +247,11 @@ function pendingExpiry(site, version) {
   return site.expires_at;
 }
 
-function publishStatus(site, requestAuth, expiresAt) {
+function publishStatus(
+  site: SiteRow,
+  requestAuth: RequestAuth,
+  expiresAt: number | null,
+): PublishStatus {
   return {
     requestAuth,
     ownership: site.ownership,
@@ -214,7 +262,7 @@ function publishStatus(site, requestAuth, expiresAt) {
   };
 }
 
-function siteUrls(site) {
+function siteUrls(site: SiteWithConfig) {
   const canonical = siteUrl(site._config, site.slug);
   if (!site.label) {
     return {
@@ -234,19 +282,24 @@ function siteUrls(site) {
   };
 }
 
-function attachConfig(site, config) {
-  if (site) site._config = config;
-  return site;
+function attachConfig(site: SiteRow, config: Config): SiteWithConfig {
+  const attached = site as SiteWithConfig;
+  attached._config = config;
+  return attached;
 }
 
-function signUpload(store, upload) {
+function signUpload(store: Store, upload: UploadRow): string {
   const secret = store.meta("upload_secret");
   if (!secret) throw new Error("Upload secret missing");
   const value = `${upload.id}.${upload.expires_at}`;
   return hmac(secret, value);
 }
 
-function uploadTarget(store, upload, origin) {
+function uploadTarget(
+  store: Store,
+  upload: UploadRow,
+  origin: string,
+): { path: string; method: "PUT"; url: string; headers: Record<string, string> } {
   const sig = signUpload(store, upload);
   return {
     path: upload.path,
@@ -254,6 +307,17 @@ function uploadTarget(store, upload, origin) {
     url: `${origin}/_uploads/${upload.id}?exp=${upload.expires_at}&sig=${encodeURIComponent(sig)}`,
     headers: { "Content-Type": upload.content_type },
   };
+}
+
+interface PendingResponseOptions {
+  store: Store;
+  config: Config;
+  site: SiteRow;
+  version: VersionRow;
+  uploads: UploadRow[];
+  claimToken?: string | null;
+  requestAuth: RequestAuth;
+  origin: string;
 }
 
 function pendingResponse({
@@ -265,7 +329,7 @@ function pendingResponse({
   claimToken = null,
   requestAuth,
   origin,
-}) {
+}: PendingResponseOptions) {
   const expiresAt = pendingExpiry(site, version);
   const skipped = uploads
     .filter((u) => u.received_at)
@@ -307,7 +371,7 @@ function pendingResponse({
   };
 }
 
-function assertCanPublish(config, authed) {
+function assertCanPublish(config: Config, authed: boolean): void {
   if (!authed && !config.allowAnonymous) {
     throw new HttpError(
       401,
@@ -317,7 +381,7 @@ function assertCanPublish(config, authed) {
   }
 }
 
-function rejectUnsupported(body) {
+function rejectUnsupported(body: JsonBody): void {
   if (body.account) {
     throw new HttpError(
       400,
@@ -348,7 +412,11 @@ function rejectUnsupported(body) {
   }
 }
 
-function validateClaimToken(store, site, claimToken) {
+function validateClaimToken(
+  store: Store,
+  site: SiteRow,
+  claimToken: unknown,
+): boolean {
   if (typeof claimToken !== "string" || !claimToken) return false;
   const claim = store.claimByHash(sha256(claimToken));
   if (!claim || claim.site !== site.slug) return false;
@@ -356,7 +424,11 @@ function validateClaimToken(store, site, claimToken) {
   return true;
 }
 
-function ensureQuota(store, config, files) {
+function ensureQuota(
+  store: Store,
+  config: Config,
+  files: ManifestFile[],
+): void {
   const usage = store.diskUsage();
   const seen = new Set();
   let add = 0;
@@ -377,7 +449,18 @@ function ensureQuota(store, config, files) {
   }
 }
 
-function createPendingVersion(store, config, site, body, { creating, client }) {
+interface CreatePendingOptions {
+  creating: boolean;
+  client: string | null;
+}
+
+function createPendingVersion(
+  store: Store,
+  config: Config,
+  site: SiteRow,
+  body: JsonBody,
+  { creating, client }: CreatePendingOptions,
+): { version: VersionRow; uploads: UploadRow[]; site: SiteRow; totalBytes: number } {
   const ownership = site.ownership;
   const { files, totalBytes } = validateFiles(body.files, config, ownership);
   ensureQuota(store, config, files);
@@ -416,18 +499,16 @@ function createPendingVersion(store, config, site, body, { creating, client }) {
     status: "pending",
   });
 
-  const currentFiles = new Map();
-  if (current) {
-    for (const file of store.filesFor(current.id)) currentFiles.set(file.path, file);
-  }
-
-  const uploads = [];
+  const uploads: UploadRow[] = [];
   for (const file of files) {
-    const reusable =
-      file.hash &&
-      store.blob(file.hash) &&
-      store.blob(file.hash).size === file.size &&
-      fs.existsSync(objectPath(config.dataDir, file.hash));
+    let reusable = false;
+    if (file.hash) {
+      const blob = store.blob(file.hash);
+      reusable =
+        Boolean(blob) &&
+        blob!.size === file.size &&
+        fs.existsSync(objectPath(config.dataDir, file.hash));
+    }
     const upload = store.insertUpload({
       id: randomId(12),
       version_id: version.id,
@@ -444,11 +525,12 @@ function createPendingVersion(store, config, site, body, { creating, client }) {
   }
 
   store.updateSite(site.slug, { pending_version: version.id });
-  const fresh = store.site(site.slug);
+  const fresh = store.site(site.slug)!;
   return { version, uploads, site: fresh, totalBytes };
 }
 
-function safeJson(value) {
+function safeJson(value: string | null): any {
+  if (value === null) return null;
   try {
     return JSON.parse(value);
   } catch {
@@ -456,7 +538,12 @@ function safeJson(value) {
   }
 }
 
-function applyTtl(store, site, version, now = Date.now()) {
+function applyTtl(
+  store: Store,
+  site: SiteRow,
+  version: VersionRow,
+  now = Date.now(),
+): number | null {
   if (site.ownership === "anonymous") return site.expires_at;
   let expiresAt = site.expires_at;
   if (version.ttl_action === "set") {
@@ -468,7 +555,12 @@ function applyTtl(store, site, version, now = Date.now()) {
   return expiresAt;
 }
 
-function assertRateLimit(store, config, slug, now) {
+function assertRateLimit(
+  store: Store,
+  config: Config,
+  slug: string,
+  now: number,
+): void {
   const since = now - 3600_000;
   const events = store.publishEventsSince(slug, since);
   if (events.length >= config.versionsPerHour) {
@@ -488,7 +580,20 @@ function assertRateLimit(store, config, slug, now) {
   }
 }
 
-function finalizePayload(store, config, site, version, extras = {}) {
+function finalizePayload(
+  store: Store,
+  config: Config,
+  site: SiteRow,
+  version: VersionRow,
+  extras: {
+    currentVersionId?: string | null;
+    previousVersionId?: string | null;
+    unchanged?: boolean;
+    replayed?: boolean;
+    requestAuth?: RequestAuth;
+    warnings?: string[];
+  } = {},
+) {
   const urls = siteUrls(attachConfig(site, config));
   return {
     success: true,
@@ -509,7 +614,18 @@ function finalizePayload(store, config, site, version, extras = {}) {
   };
 }
 
-export function createPublication(store, config, body, { authed, client, origin }) {
+interface PublishOptions {
+  authed: boolean;
+  client: string | null;
+  origin: string;
+}
+
+export function createPublication(
+  store: Store,
+  config: Config,
+  body: JsonBody,
+  { authed, client, origin }: PublishOptions,
+) {
   assertCanPublish(config, authed);
   rejectUnsupported(body);
   const ownership = authed ? "personal" : "anonymous";
@@ -535,9 +651,9 @@ export function createPublication(store, config, body, { authed, client, origin 
       updated_at: now,
     });
     if (claimToken) {
-      store.insertClaim(sha256(claimToken), slug, expiresAt, now);
+      store.insertClaim(sha256(claimToken!), slug, expiresAt!, now);
     }
-    const site = store.site(slug);
+    const site = store.site(slug)!;
     const pending = createPendingVersion(store, config, site, body, {
       creating: true,
       client,
@@ -558,11 +674,11 @@ export function createPublication(store, config, body, { authed, client, origin 
 }
 
 export function updatePublication(
-  store,
-  config,
-  slug,
-  body,
-  { authed, client, origin },
+  store: Store,
+  config: Config,
+  slug: string,
+  body: JsonBody,
+  { authed, client, origin }: PublishOptions,
 ) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
@@ -612,7 +728,7 @@ export function updatePublication(
       store.updateVersion(site.pending_version, { status: "replaced" });
       store.updateSite(slug, { pending_version: null });
     }
-    const fresh = store.site(slug);
+    const fresh = store.site(slug)!;
     return createPendingVersion(store, config, fresh, body, {
       creating: false,
       client,
@@ -631,12 +747,16 @@ export function updatePublication(
 }
 
 export async function finalizePublication(
-  store,
-  config,
-  slug,
-  versionId,
-  { authed, claimToken, locks },
-) {
+  store: Store,
+  config: Config,
+  slug: string,
+  versionId: string,
+  {
+    authed,
+    claimToken,
+    locks,
+  }: { authed: boolean; claimToken?: string; locks: Set<string> },
+): Promise<Record<string, unknown>> {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   if (site.expires_at && site.expires_at < Date.now()) {
@@ -647,7 +767,7 @@ export async function finalizePublication(
     throw new HttpError(404, "not_found", "Version not found");
   }
 
-  let requestAuth = "none";
+  let requestAuth: RequestAuth = "none";
   if (site.ownership === "personal") {
     if (!authed) {
       throw new HttpError(401, "unauthorized", "This site requires the local bearer token");
@@ -730,10 +850,12 @@ export async function finalizePublication(
     const missing = [];
     for (const upload of uploads) {
       const blob = upload.actual_hash ? store.blob(upload.actual_hash) : null;
+      const actualHash = upload.actual_hash;
       const present =
         Boolean(upload.received_at) &&
         Boolean(blob) &&
-        fs.existsSync(objectPath(config.dataDir, upload.actual_hash));
+        Boolean(actualHash) &&
+        fs.existsSync(objectPath(config.dataDir, actualHash!));
       if (!present) {
         if (upload.received_at) store.clearUploadReceived(upload.id);
         missing.push(upload.path);
@@ -748,9 +870,9 @@ export async function finalizePublication(
       );
     }
 
-    const files = uploads.map((upload) => ({
+    const files: FinalizedManifestFile[] = uploads.map((upload) => ({
       path: upload.path,
-      hash: upload.actual_hash,
+      hash: upload.actual_hash!,
       size: Number(upload.bytes),
       contentType: upload.content_type,
     }));
@@ -777,7 +899,7 @@ export async function finalizePublication(
           versionId: current.id,
         });
       });
-      const fresh = store.site(slug);
+      const fresh = store.site(slug)!;
       return finalizePayload(store, config, fresh, current, {
         currentVersionId: current.id,
         previousVersionId: current.id,
@@ -808,8 +930,8 @@ export async function finalizePublication(
       store.addActivity(slug, "publish", { versionId: version.id });
     });
 
-    const fresh = store.site(slug);
-    return finalizePayload(store, config, fresh, store.version(version.id), {
+    const fresh = store.site(slug)!;
+    return finalizePayload(store, config, fresh, store.version(version.id)!, {
       currentVersionId: version.id,
       previousVersionId: current?.id ?? null,
       requestAuth,
@@ -820,10 +942,14 @@ export async function finalizePublication(
 }
 
 export function refreshUploadUrls(
-  store,
-  config,
-  slug,
-  { authed, claimToken, origin },
+  store: Store,
+  config: Config,
+  slug: string,
+  {
+    authed,
+    claimToken,
+    origin,
+  }: { authed: boolean; claimToken?: string; origin: string },
 ) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
@@ -840,7 +966,7 @@ export function refreshUploadUrls(
   if (!site.pending_version) {
     throw new HttpError(409, "conflict", "There is no pending version to refresh");
   }
-  const version = store.version(site.pending_version);
+  const version = store.version(site.pending_version)!;
   const uploads = store.uploadsFor(version.id);
   const expiresAt = Date.now() + config.uploadTtlMs;
   for (const upload of uploads) {
@@ -862,7 +988,13 @@ export function refreshUploadUrls(
   });
 }
 
-export function claimAnonymousSite(store, config, slug, claimToken, { authed }) {
+export function claimAnonymousSite(
+  store: Store,
+  config: Config,
+  slug: string,
+  claimToken: unknown,
+  { authed }: { authed: boolean },
+) {
   if (!authed) {
     throw new HttpError(401, "unauthorized", "Bearer token required to claim a site");
   }
@@ -905,7 +1037,12 @@ export function claimAnonymousSite(store, config, slug, claimToken, { authed }) 
   };
 }
 
-export function patchMetadata(store, config, slug, body) {
+export function patchMetadata(
+  store: Store,
+  config: Config,
+  slug: string,
+  body: JsonBody,
+) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   if (site.expires_at && site.expires_at < Date.now()) {
@@ -919,7 +1056,7 @@ export function patchMetadata(store, config, slug, body) {
     throw new HttpError(409, "conflict", "This site has no live version yet");
   }
 
-  const siteFields = {};
+  const siteFields: Partial<SiteRow> = {};
   const display = displayInput(body);
   Object.assign(siteFields, display);
   if (has(body, "password")) {
@@ -958,7 +1095,7 @@ export function patchMetadata(store, config, slug, body) {
   }
   if (Object.keys(siteFields).length) store.updateSite(slug, siteFields);
 
-  const versionFields = {};
+  const versionFields: Partial<VersionRow> = {};
   if (has(body, "viewer")) {
     const viewer = mergeViewer(
       current.viewer_json ? safeJson(current.viewer_json) : null,
@@ -980,8 +1117,8 @@ export function patchMetadata(store, config, slug, body) {
   }
   if (Object.keys(versionFields).length) store.updateVersion(current.id, versionFields);
 
-  const fresh = store.site(slug);
-  const freshVersion = store.version(current.id);
+  const fresh = store.site(slug)!;
+  const freshVersion = store.version(current.id)!;
   return {
     success: true,
     passwordProtected: isPasswordProtected(fresh),
@@ -996,7 +1133,12 @@ export function patchMetadata(store, config, slug, body) {
   };
 }
 
-export function restoreVersion(store, config, slug, versionId) {
+export function restoreVersion(
+  store: Store,
+  config: Config,
+  slug: string,
+  versionId: string,
+) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   if (site.pending_version) {
@@ -1036,7 +1178,11 @@ export function restoreVersion(store, config, slug, versionId) {
   };
 }
 
-export function deleteVersion(store, slug, versionId) {
+export function deleteVersion(
+  store: Store,
+  slug: string,
+  versionId: string,
+) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   const version = store.version(versionId);
@@ -1053,7 +1199,7 @@ export function deleteVersion(store, slug, versionId) {
   return { success: true, deleted: true };
 }
 
-export function deleteSite(store, slug) {
+export function deleteSite(store: Store, slug: string) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   store.transaction(() => {
@@ -1064,7 +1210,7 @@ export function deleteSite(store, slug) {
   return { success: true, deleted: true };
 }
 
-export function listPublications(store, config) {
+export function listPublications(store: Store, config: Config) {
   const now = Date.now();
   return {
     publishes: store.sites().map((site) => {
@@ -1095,7 +1241,11 @@ export function listPublications(store, config) {
   };
 }
 
-export function publicationDetails(store, config, slug) {
+export function publicationDetails(
+  store: Store,
+  config: Config,
+  slug: string,
+) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   const current = site.current_version ? store.version(site.current_version) : null;
@@ -1139,7 +1289,11 @@ export function publicationDetails(store, config, slug) {
   };
 }
 
-export function publicationFiles(store, config, slug) {
+export function publicationFiles(
+  store: Store,
+  config: Config,
+  slug: string,
+) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   if (!site.current_version) {
@@ -1158,7 +1312,11 @@ export function publicationFiles(store, config, slug) {
   return { slug, currentVersionId: site.current_version, files };
 }
 
-export function publicationFile(store, slug, filePath) {
+export function publicationFile(
+  store: Store,
+  slug: string,
+  filePath: string,
+) {
   const site = store.site(slug);
   if (!site) throw new HttpError(404, "not_found", "Site not found");
   if (!site.current_version) {
@@ -1166,10 +1324,14 @@ export function publicationFile(store, slug, filePath) {
   }
   const file = store.file(site.current_version, filePath);
   if (!file) throw new HttpError(404, "not_found", "File not found");
-  return { site, version: store.version(site.current_version), file };
+  return { site, version: store.version(site.current_version)!, file };
 }
 
-export function gcStore(store, config, { force = false } = {}) {
+export function gcStore(
+  store: Store,
+  config: Config,
+  { force = false }: { force?: boolean } = {},
+): GcResult {
   const now = Date.now();
   const counts = {
     expiredSites: 0,
@@ -1185,7 +1347,7 @@ export function gcStore(store, config, { force = false } = {}) {
     .prepare(
       "SELECT slug FROM sites WHERE expires_at IS NOT NULL AND expires_at < ?",
     )
-    .all(cutoff);
+    .all(cutoff) as Array<{ slug: string }>;
   for (const row of expired) {
     store.transaction(() => {
       store.tombstone(row.slug);
@@ -1199,7 +1361,7 @@ export function gcStore(store, config, { force = false } = {}) {
     .prepare(
       "SELECT id, site, status FROM versions WHERE status IN ('pending', 'replaced') AND created_at < ?",
     )
-    .all(pendingCutoff);
+    .all(pendingCutoff) as Array<{ id: string; site: string; status: string }>;
   for (const row of pending) {
     const site = store.site(row.site);
     if (site?.pending_version === row.id) {
@@ -1213,7 +1375,10 @@ export function gcStore(store, config, { force = false } = {}) {
 
   const oldBlobs = store.db
     .prepare("SELECT hash, size FROM blobs WHERE created_at < ?")
-    .all(now - (force ? 0 : config.blobGraceMs));
+    .all(now - (force ? 0 : config.blobGraceMs)) as Array<{
+    hash: string;
+    size: number;
+  }>;
   for (const blob of oldBlobs) {
     const referenced =
       store.db
@@ -1232,9 +1397,11 @@ export function gcStore(store, config, { force = false } = {}) {
     counts.blobs++;
   }
 
-  counts.tombstones = store.db
-    .prepare("DELETE FROM tombstones WHERE deleted_at < ?")
-    .run(now - config.tombstoneMs).changes;
+  counts.tombstones = Number(
+    store.db
+      .prepare("DELETE FROM tombstones WHERE deleted_at < ?")
+      .run(now - config.tombstoneMs).changes,
+  );
   counts.events = store.prunePublishEvents(now - 2 * 3600_000);
 
   const tmpDir = `${config.dataDir}/tmp`;
@@ -1258,13 +1425,18 @@ export function gcStore(store, config, { force = false } = {}) {
   return { success: true, ...counts };
 }
 
-export function ensureUploadSecret(store) {
+export function ensureUploadSecret(store: Store): void {
   if (!store.meta("upload_secret")) {
     store.setMeta("upload_secret", randomId(32));
   }
 }
 
-export function verifyUploadSignature(store, upload, exp, sig) {
+export function verifyUploadSignature(
+  store: Store,
+  upload: UploadRow,
+  exp: unknown,
+  sig: unknown,
+): boolean {
   if (Number(exp) !== Number(upload.expires_at)) return false;
   if (upload.expires_at < Date.now()) return false;
   const expected = signUpload(store, upload);
@@ -1275,10 +1447,13 @@ export function verifyUploadSignature(store, upload, exp, sig) {
   }
 }
 
-export function pendingVersionFor(store, slug) {
+export function pendingVersionFor(
+  store: Store,
+  slug: string,
+): VersionRow | null {
   const site = store.site(slug);
   if (!site || !site.pending_version) return null;
-  return store.version(site.pending_version);
+  return store.version(site.pending_version) ?? null;
 }
 
 export { pendingResponse, publishStatus, siteUrls, attachConfig };

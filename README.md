@@ -28,11 +28,13 @@ Plain Docker uses `http://127.0.0.1:8787`, `http://{slug}.localhost:8787`.
 ## Quick start (local Node)
 
 ```bash
-DATA_DIR=./data node src/server.js
+npm install
+npm run build
+DATA_DIR=./data node dist/server.js
 # in another shell
 TOKEN=$(cat data/token)
-node src/cli.js init --base-url http://127.0.0.1:8787 --token "$TOKEN"
-node src/cli.js publish ./examples/hello --label hello
+node dist/cli.js init --base-url http://127.0.0.1:8787 --token "$TOKEN"
+node dist/cli.js publish ./examples/hello --label hello
 open http://127.0.0.1:8787
 ```
 
@@ -62,8 +64,8 @@ Then:
 ```bash
 export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
-node src/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
-node src/cli.js publish ./examples/hello --label hello
+node dist/cli.js init --base-url "$MINISITE_URL" --token "$MINISITE_TOKEN"
+node dist/cli.js publish ./examples/hello --label hello
 open https://hello.sites.local
 ```
 
@@ -86,7 +88,7 @@ docker compose -f compose.plain.yml exec -T minisite \
   node -e "process.stdout.write(require('fs').readFileSync('/data/token','utf8'))"
 export MINISITE_URL=http://127.0.0.1:8787
 export MINISITE_TOKEN=<printed token>
-node src/cli.js publish ./examples/hello
+node dist/cli.js publish ./examples/hello
 open http://127.0.0.1:8787
 ```
 
@@ -247,8 +249,8 @@ run, next run, and counts.
 ## Tests
 
 ```bash
-node --test test/*.test.js
-bash test/e2e.sh
+npm test
+npm run e2e
 ```
 
 The test suite covers publish/finalize semantics, unchanged/conflicts,
@@ -257,6 +259,14 @@ password gates, default TTL, and host/traversal safety. `test/e2e.sh` starts a
 real daemon, publishes through the CLI, fetches live/preview/label hosts,
 exercises rollback, and optionally runs here.now's `publish.sh` against the
 daemon.
+
+## Development
+
+Source is TypeScript in `src/`, compiled to `dist/` with `npm run build`.
+`npm run dev` runs the server from source via `tsx`. The `minisite` and
+`minisite-mcp` bins point at `dist/`, so run `npm run build` (or `npm link`)
+before invoking them from a checkout. Runtime dependencies stay at zero;
+TypeScript, `tsx` and `@types/node` are dev-only.
 
 ## Known v1 limitations
 

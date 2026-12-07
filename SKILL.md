@@ -25,7 +25,7 @@ The generic profile uses `http://127.0.0.1:8787` and
 `http://{slug}.localhost:8787`.
 
 If the `minisite` binary is not installed, run the repo CLI as
-`node <repo>/src/cli.js`. The repo helper
+`node <repo>/dist/cli.js` after `npm run build`. The repo helper
 `scripts/publish-site.sh` wraps `minisite publish` and honours
 `MINISITE_BIN`. The full setup guide is `SETUP.md`; install this skill with
 `bash scripts/install-skill.sh`.
