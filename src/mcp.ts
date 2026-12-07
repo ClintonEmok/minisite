@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import readline from "node:readline";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
   apiRequest,
   describeError,
@@ -322,10 +323,19 @@ export async function runMcp() {
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+function isMainModule(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return (
+      fs.realpathSync(entry) === fs.realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
   runMcp().catch((error) => {
     console.error(`[minisite-mcp] ${error.message}`);
     process.exit(1);
