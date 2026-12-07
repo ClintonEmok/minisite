@@ -159,6 +159,15 @@ root-relative asset URLs (`/assets/app.css`) point at the user site root and
 break; use relative paths, a custom domain, or a user/organization root Pages
 site. GitHub Pages caps public sites at 1 GB.
 
+See [docs/GITHUB_PAGES.md](docs/GITHUB_PAGES.md) for token scopes, MCP setup,
+and troubleshooting.
+
+## GitLab Pages (self-hosted)
+
+A `gitlab-pages` provider is planned but not implemented yet. The manual
+setup, administrator checklist, and planned interface are in
+[docs/GITLAB_PAGES.md](docs/GITLAB_PAGES.md).
+
 ## API subset
 
 ```text
